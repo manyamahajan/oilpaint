@@ -278,6 +278,7 @@ function newStroke(x, y, press) {      // x and y are in surface pixels from her
     for (let c = 0; c < 3; c++) s.col[i * 3 + c] = clamp(t > 0 ? rgb[c] + (255 - rgb[c]) * t : rgb[c] * (1 + t), 3, 255);
   }
   s.base = s.col.slice();
+  if (s.blends) s.gap = Math.max(S, s.half * 0.17);      // a soft brush needs fewer presses
   return s;
 }
 
@@ -296,6 +297,7 @@ function bristles(s) {
 
 // Press the flat brush down once at x, y.
 function dab(s, x, y) {
+  if (s.blends) { blendDab(s, x, y); return; }
   bristles(s);
   const { w: W, h: H, z, a, p } = layer, { rag, hair: hairs, col, base } = s;
   const R = s.half * s.wide * s.press, T = Math.max(2.2, R * 0.2), c = Math.cos(s.dir), n = Math.sin(s.dir);
@@ -328,7 +330,6 @@ function dab(s, x, y) {
       const hair = hairs[j] * (1 - e) + hairs[j + 1] * e;
       const grain = grainy ? noise(px / S / 1.7, py / S / 1.7) : 0.5;     // dry-brush grain
       const i = py * W + px, had = a[i];
-      if (s.blends) { stir(s, i, j, foot, had, hair, rate); continue; }
       // the last of the paint fades out to nothing
       const wet = clamp((load * 1.75 + hair * 1.5 + grain * 0.45 - 1.02) * 3, 0, 1) * fade * foot;
       // a brush dragged through wet paint pushes it around and mixes it, even once it is dry
@@ -357,33 +358,110 @@ function dab(s, x, y) {
   }
 }
 
-// The blender, for one pixel i under bristle j.
-function stir(s, i, j, foot, had, hair, rate) {
-  const { z, a, p } = layer, { col, held, high } = s, q = i * 3, b = j * 3;
-  if (had > 0.5) {
-    if (s.clean[j]) {                  // first touch: the bristle takes on the colour it lands in
-      s.clean[j] = 0; high[j] = z[i];
-      for (let k = 0; k < 3; k++) col[b + k] = Math.max(3, p[q + k]);
+/* The blender: a soft mop with no paint of its own. Each press does two things.
+   It softens: every pixel moves towards the paint around it, in all directions.
+   It carries: the bristles pick up colour and lay it down further along the stroke. */
+const SUMS = new Float32Array((N + 1) * 7);     // per bristle: r, g, b, height, paint, solid paint, weight
+function blendDab(s, x, y) {
+  bristles(s);
+  const { w: W, h: H, z, a, p } = layer, { col, held, high, clean, hair: hairs } = s;
+  const R = s.half * 1.12 * s.press, L = Math.max(3, R * 0.62), c = Math.cos(s.dir), n = Math.sin(s.dir);
+  const x0 = Math.max(0, Math.floor(x - R)), x1 = Math.min(W - 1, Math.ceil(x + R));
+  const y0 = Math.max(0, Math.floor(y - R)), y1 = Math.min(H - 1, Math.ceil(y + R));
+  if (x0 > x1 || y0 > y1) return;
+  remember(x0, y0, x1, y1);
+  markDirty(x0, y0, x1, y1);
+  const power = SETTINGS.blender, G = 1 - PIG;
+  // Four taps around each pixel, turned and stretched at random on every press so no pattern shows.
+  const reach = Math.max(1.5, R * (0.10 + 0.20 * Math.random())), turn = Math.random() * 1.571;
+  const tx = Math.round(Math.cos(turn) * reach), ty = Math.round(Math.sin(turn) * reach);
+  const TX = [tx, -ty, -tx, ty], TY = [ty, tx, -ty, -tx];
+  SUMS.fill(0);
+  let grit = Math.random() * 65536 | 0;
+  for (let py = y0; py <= y1; py++) {
+    const dy = py - y;
+    for (let px = x0; px <= x1; px++) {
+      const dx = px - x, v = (dy * c - dx * n) / R, u = (dx * c + dy * n) / L, d = v * v + u * u;
+      if (d >= 1) continue;
+      const soft = Math.min(1, (1 - d) * (1 - d) * 1.35);          // feathered all the way round
+      const f = (v + 1) * 0.5 * N, j = f | 0, e = f - j, j1 = j + 1, i = py * W + px, q = i * 3;
+      const hair = hairs[j] * (1 - e) + hairs[j1] * e, had = a[i];
+
+      // what is around this pixel; bare white has no colour, so it is left out
+      let m = 0, sa = 0, sz = 0, r = 0, g = 0, b = 0, lr = 0, lg = 0, lb = 0;
+      for (let t = 0; t < 4; t++) {
+        let ax = px + TX[t], ay = py + TY[t];
+        ax = ax < 0 ? 0 : ax >= W ? W - 1 : ax; ay = ay < 0 ? 0 : ay >= H ? H - 1 : ay;
+        const k = ay * W + ax, w = a[k];
+        if (w < 0.02) continue;
+        const o = k * 3, pr = p[o], pg = p[o + 1], pb = p[o + 2];
+        m += w; sa += w; sz += z[k];
+        r += pr * w; g += pg * w; b += pb * w;
+        lr += LN[pr << 4] * w; lg += LN[pg << 4] * w; lb += LN[pb << 4] * w;
+      }
+      const holds = held[j] * (1 - e) + held[j1] * e;
+      if (m === 0 && had < 0.02 && holds < 0.05) continue;
+
+      // carried paint: thin film on the white, runs out quickly
+      const film = Math.min(1, soft * 1.4) * clamp(holds * (0.62 + 0.75 * hair) - 0.12, 0, 0.85);
+      let cover = Math.max(had, film > had ? had + (film - had) * 0.6 : 0);
+      const near = sa * 0.25 * 0.9;                                // edges creep a little, then stop
+      if (near > cover) cover += (near - cover) * soft * power * 0.5;
+      if (cover < 0.004) continue;
+
+      const spread = m > 0 ? soft * power * 0.75 : 0;
+      const carry = clean[j] && clean[j1] ? 0 : soft * power * (0.28 + 0.3 * hair);
+      const fresh = had < 0.02;
+      grit = (grit + 1) & 65535;
+      const dither = NOISE[grit] - 0.5;                            // keeps very soft gradients from banding
+      for (let k = 0; k < 3; k++) {
+        const mean = m > 0 ? G * (k === 0 ? r : k === 1 ? g : b) / m + PIG * Math.exp((k === 0 ? lr : k === 1 ? lg : lb) / m) : 0;
+        const mine = clean[j] ? col[j1 * 3 + k] : clean[j1] ? col[j * 3 + k] : col[j * 3 + k] * (1 - e) + col[j1 * 3 + k] * e;
+        let now;
+        if (fresh) now = m > 0 && carry > 0 ? blend(Math.max(3, mean), mine, 0.5) : m > 0 ? mean : mine;
+        else {
+          now = Math.max(3, p[q + k]);
+          if (spread > 0) now = blend(now, clamp(mean, 3, 255), spread);
+          if (carry > 0) now = blend(clamp(now, 3, 255), mine, carry);
+        }
+        p[q + k] = now + dither;
+      }
+      a[i] = cover;
+      // level the ridges, but leave faint soft bristle marks
+      const level = sz * 0.25 * (0.70 + 0.58 * hair);
+      z[i] += (level - z[i]) * soft * power * (fresh ? 1 : 0.8);
+      if (film > had) z[i] = Math.max(z[i], (high[j] * (1 - e) + high[j1] * e) * 0.35 * film);
+
+      if (had > 0.3) {                                             // remember it for the bristle
+        const o = (e < 0.5 ? j : j1) * 7, w = soft * had;
+        SUMS[o] += p[q] * w; SUMS[o + 1] += p[q + 1] * w; SUMS[o + 2] += p[q + 2] * w; SUMS[o + 3] += z[i] * w; SUMS[o + 4] += w;
+        if (had > 0.92) SUMS[o + 5] += soft;
+      }
+      SUMS[(e < 0.5 ? j : j1) * 7 + 6] += soft;
     }
-    const mix = foot * had * SETTINGS.blender * (0.10 + 0.22 * hair), take = Math.max(foot, 0.6) * 0.011 * rate;
-    for (let k = 0; k < 3; k++) {
-      const mine = col[b + k], there = Math.max(3, p[q + k]);
-      p[q + k] = blend(there, mine, mix) + 0.5 * (mine > there);
-      col[b + k] = blend(mine, there, take);
-    }
-    high[j] += (z[i] - high[j]) * take;
-    if (had > 0.9) held[j] += (1 - held[j]) * 0.03 * rate;           // only real paint loads it, not its own film
-    z[i] += (high[j] * (0.7 + 0.6 * hair) - z[i]) * mix * 0.7;       // level the ridges, leave soft brush marks
   }
-  if (had < 0.9) {
-    // drag a thin film a little way onto the white; it runs out quickly
-    held[j] -= held[j] * 0.004 * rate;
-    const film = foot * clamp(held[j] * (0.55 + 0.9 * hair) - 0.35, 0, 0.85);
-    if (film <= had) return;
-    const more = (film - had) * 0.5, t = more / (had + more);
-    for (let k = 0; k < 3; k++) p[q + k] = had < 0.02 ? col[b + k] : blend(Math.max(3, p[q + k]), col[b + k], t);
-    a[i] = had + more;
-    z[i] = Math.max(z[i], high[j] * 0.45 * a[i]);
+  // Load the bristles once per press, so every brush size and screen feels the same.
+  for (let i = 0; i <= N; i++) {
+    const o = i * 7, w = SUMS[o + 4], all = SUMS[o + 6];
+    const solid = all > 0 ? SUMS[o + 5] / all : 0;                 // its own film does not count
+    held[i] += (solid - held[i]) * (solid > held[i] ? 0.6 : 0.22);
+    if (w <= 0) continue;
+    const t = clean[i] ? 1 : 0.28;
+    for (let k = 0; k < 3; k++) {
+      const seen = clamp(SUMS[o + k] / w, 3, 255);
+      col[i * 3 + k] = t === 1 ? seen : blend(col[i * 3 + k], seen, t);
+    }
+    high[i] += (SUMS[o + 3] / w - high[i]) * t;
+    clean[i] = 0;
+  }
+  // Neighbouring bristles share their paint, which is what stops streaks.
+  for (let pass = 0; pass < 2; pass++) for (let i = 1; i < N; i++) {
+    if (clean[i] || clean[i - 1] || clean[i + 1]) continue;
+    for (let k = 0; k < 3; k++) {
+      const b = i * 3 + k;
+      col[b] = blend(col[b], (col[b - 3] + col[b + 3]) / 2, 0.4);
+    }
+    held[i] = held[i] * 0.7 + (held[i - 1] + held[i + 1]) * 0.15;
   }
 }
 
@@ -452,7 +530,7 @@ function endStroke() {
   } else {
     catchUp();
     s.end = 0.35;                      // a little ridge where the brush lifts off
-    dab(s, s.mx, s.my); dab(s, s.mx, s.my);
+    if (!s.blends) { dab(s, s.mx, s.my); dab(s, s.mx, s.my); }
   }
   stroke = null;
   commitStep();
