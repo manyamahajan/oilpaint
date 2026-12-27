@@ -8,7 +8,8 @@ branch → `main`, `/ (root)`).
 
 **Tools:** flat, round and fan brushes, a palette knife, a blender and an eyedropper.
 The knife is clean when you pick it up and scrapes wet paint off; pick a colour and it
-spreads thick, buttery slabs (`knifeBody` in `SETTINGS` sets how thick). Press Knife again to wipe it clean. **Let it dry** fixes the painting so
+spreads thick, buttery slabs (`knifeBody` in `SETTINGS` sets how thick). Paint you scrape up
+stays on the knife, so your next stroke spreads it until it runs out. Press Knife again to wipe it clean. **Let it dry** fixes the painting so
 new paint covers it. On the **mixing palette**, put paints down and stir: the brush takes up
 the mix, and colours you have used stay as dabs under it.
 
@@ -21,6 +22,7 @@ pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 | `F` `R` `G` `K` | Flat brush, round brush, fan brush, palette knife |
 | `B` | Blender on / back to your last tool |
 | `I` | Eyedropper |
+| `D` | Dark mode on / off (the picture saves on the surface colour you see) |
 | `M` | Show or hide the mixing palette |
 | `[` / `]` | Smaller / larger brush |
 | `Ctrl/Cmd + Z` | Undo |
