@@ -7,7 +7,7 @@
 const SETTINGS = {
   brushWidth: 34,      // starting width of the flat brush (the slider changes it)
   phoneScale: 0.62,    // on phones the brush is this fraction of its size
-  paintLasts: 9000,    // how far one dip of paint goes, in px of stroke
+  paintLasts: Infinity, // how far one dip goes, in px of stroke. Infinity never runs out; try 9000 for a brush that dries
   thickness: 1,        // how thick the paint sits: 0.5 = thin, 1 = acrylic, 2 = impasto
   shine: 0.8,          // strength of the glossy highlights: 0 = matt, 1 = very wet
   pigmentMix: 0.65,    // how colours mix: 0 = like light (blue + yellow = grey), 1 = like pigment (green)
@@ -250,6 +250,8 @@ const N = 64;
 const brush = { paint: null, left: 0, size: SETTINGS.brushWidth };
 function phoneFactor() { return Math.min(innerWidth, innerHeight) < 600 ? SETTINGS.phoneScale : 1; }
 function brushWidth() { return brush.size * phoneFactor(); }
+const ENDLESS = SETTINGS.paintLasts === Infinity;
+function paintLeft() { return !brush.paint ? 0 : ENDLESS ? 1 : brush.left / SETTINGS.paintLasts; }   // 1 = fresh dip, 0 = dry
 function dip(paint) { finishStroke(); brush.paint = paint; brush.left = SETTINGS.paintLasts; }
 
 function newStroke(x, y, press) {      // x and y are in surface pixels from here on
@@ -291,7 +293,7 @@ function dab(s, x, y) {
   bristles(s);
   const { w: W, h: H, z, a, p } = layer, { rag, hair: hairs, col, base } = s;
   const R = s.half * s.wide * s.press, T = Math.max(2.2, R * 0.2), c = Math.cos(s.dir), n = Math.sin(s.dir);
-  const load = brush.left / SETTINGS.paintLasts, grainy = load <= 0.75;
+  const load = paintLeft(), grainy = load <= 0.75;
   const blob = 0.5 * Math.exp(-s.len / (10 * S)) + s.end;      // extra paint where a stroke starts and stops
   const thick = SETTINGS.thickness, full = (0.45 + 0.55 * load) * s.fat, fade = clamp(load * 6, 0, 1);
   // Many pixels share a bristle on a big brush, so each one passes on less colour.
@@ -554,7 +556,7 @@ const shown = { text: '', left: -1 };
 let notice = '', noticeUntil = 0;
 function say(text) { notice = text; noticeUntil = performance.now() + 2200; }
 function updateStatus(now) {
-  const f = brush.left / SETTINGS.paintLasts;
+  const f = paintLeft();
   let text = 'Pick a paint from the tin';
   if (brush.paint) text = f <= 0 ? 'Out of paint. The brush still blends' : (f < 0.25 ? 'Running low on ' : 'Painting with ') + brush.paint.name;
   if (now < noticeUntil) text = notice;
@@ -624,6 +626,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 fitSurface();
+$('gauge').hidden = ENDLESS;       // nothing to measure when the paint never runs out
 buildTin();
 setSize(SETTINGS.brushWidth);
 updateButtons();

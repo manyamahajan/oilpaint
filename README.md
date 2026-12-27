@@ -6,7 +6,7 @@ JavaScript (Canvas 2D), with no libraries and no build step.
 **Run it:** open `index.html`, or turn on GitHub Pages (Settings → Pages → Deploy from a
 branch → `main`, `/ (root)`).
 
-**Tune it:** brush width, how long the paint lasts, thickness, shine and
+**Tune it:** brush width, how long the paint lasts (endless by default), thickness, shine and
 pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 
 | Key | Does |
