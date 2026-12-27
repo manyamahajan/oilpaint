@@ -6,13 +6,22 @@ JavaScript (Canvas 2D), with no libraries and no build step.
 **Run it:** open `index.html`, or turn on GitHub Pages (Settings → Pages → Deploy from a
 branch → `main`, `/ (root)`).
 
+**Tools:** flat, round and fan brushes, a palette knife, a blender and an eyedropper.
+The knife is clean when you pick it up and scrapes wet paint off; pick a colour and it
+spreads flat slabs. Press Knife again to wipe it clean. **Let it dry** fixes the painting so
+new paint covers it. On the **mixing palette**, put paints down and stir: the brush takes up
+the mix, and colours you have used stay as dabs under it.
+
 **Tune it:** brush width, how long the paint lasts (endless by default), thickness, shine and
 pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 
 | Key | Does |
 | --- | --- |
 | `Esc` | Put the brush down |
-| `B` | Blender brush on / back to your last paint |
+| `F` `R` `G` `K` | Flat brush, round brush, fan brush, palette knife |
+| `B` | Blender on / back to your last tool |
+| `I` | Eyedropper |
+| `M` | Show or hide the mixing palette |
 | `[` / `]` | Smaller / larger brush |
 | `Ctrl/Cmd + Z` | Undo |
 | `Ctrl/Cmd + Shift + Z` or `Ctrl + Y` | Redo |

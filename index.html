@@ -7,11 +7,12 @@
 <meta name="description" content="Thick, wet acrylic and a flat bristle brush, in your browser.">
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 21c5-9 14-13 24-12-2 9-12 15-24 12z' fill='%231c3fae'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=8ce98c43">
+<link rel="stylesheet" href="style.css?v=418a8505">
 </head>
 <body>
 <canvas id="surface" role="img" aria-label="Painting surface. Pick a paint, then drag to paint."></canvas>
 
+<div class="top">
 <div class="toolbar" id="toolbar" role="toolbar" aria-label="Painting tools">
   <div class="readout">
     <p id="status" role="status">Pick a paint from the tin</p>
@@ -24,18 +25,37 @@
   <div class="buttons">
     <button type="button" id="undo" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 4 3.5 8l4 4M4 8h7.5a4.5 4.5 0 0 1 0 9H8"/></svg></button>
     <button type="button" id="redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12.5 4 4 4-4 4M16 8H8.5a4.5 4.5 0 0 0 0 9H12"/></svg></button>
-    <button type="button" id="blend" title="Blender brush: mixes the paint that is already there (B)" aria-label="Blender brush" aria-pressed="false">Blender</button>
+    <button type="button" id="dry" title="Dry the painting, so new paint covers it instead of mixing">Let it dry</button>
     <button type="button" id="save" title="Save the painting as a PNG">Save</button>
     <button type="button" id="wipe">Wipe clean</button>
     <button type="button" id="down" title="Escape" disabled>Put the brush down</button>
   </div>
 </div>
 
+<div class="tools" role="toolbar" aria-label="Brushes and knives">
+  <button type="button" data-tool="flat" aria-label="Flat brush" title="Flat brush (F)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v8M8.5 10h7v3.500h-7zM8.5 13.5 8 21h8l-.5-7.500M11 14v7M13.5 14v7"/></svg><span>Flat</span></button>
+  <button type="button" data-tool="round" aria-label="Round brush: lines and details" title="Round brush: lines and details (R)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v8M10 10h4v3h-4zM10 13c-1.5 3-.5 5.5 2 9 2.5-3.5 3.5-6 2-9"/></svg><span>Round</span></button>
+  <button type="button" data-tool="fan" aria-label="Fan brush: grass, hair and clouds" title="Fan brush: grass, hair and clouds (G)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v9M10.5 11h3v2h-3zM10.5 13 4 19M11.2 13 8 21M12 13v8.500M12.8 13 16 21M13.5 13 20 19"/></svg><span>Fan</span></button>
+  <button type="button" data-tool="knife" aria-label="Palette knife: scrapes paint off. Pick a colour to spread it. Press again to wipe the knife clean" title="Palette knife: scrapes paint off. Pick a colour to spread it. Press again to wipe the knife clean (K)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v6M12 8c-4.5 4-4.5 9 0 14 4.5-5 4.5-10 0-14z"/></svg><span>Knife</span></button>
+  <button type="button" data-tool="blender" aria-label="Blender brush: mixes wet paint" title="Blender brush: mixes wet paint (B)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v7M10 9h4v3h-4zM10 12c-5 3-5 9.5 2 9.500S19 15 14 12M9.5 16c1.5 1.5 3.5-1.5 5 0"/></svg><span>Blender</span></button>
+  <button type="button" data-tool="picker" aria-label="Eyedropper: pick up a colour from the painting" title="Eyedropper: pick up a colour from the painting (I)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 7 4 4M14.5 8.5 6 17l-2 3 3-2 8.5-8.500M14 5.500l4.5 4.5 1.8-1.800a3 3 0 0 0-4.5-4.500z"/></svg><span>Pick</span></button>
+  <button type="button" id="showPalette" aria-label="Mixing palette" title="Mixing palette (M)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.500c-5.5 0-9 3.7-9 8.300S6.5 20.5 11 20.500c2 0 2.2-1.2 1.7-2.5-.7-1.8.3-3 2.3-3h2.500c2.2 0 3.5-1.5 3.5-3.700C21 7 17 3.5 12 3.500z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="15.8" cy="8.5" r="1"/></svg><span>Palette</span></button>
+</div>
+</div>
+
+<section class="palette" id="palette" aria-label="Mixing palette" hidden>
+  <header><span>Stir colours here</span><button type="button" id="cleanPalette" aria-label="Clean the palette">Clean</button></header>
+  <div class="slab"><canvas id="mixer" role="img" aria-label="Palette surface. Put paints here and stir them. The brush takes up the mix."></canvas></div>
+  <div class="mixes" id="mixes" role="group" aria-label="Your colours"></div>
+</section>
+
 <div class="tin" id="tin" role="group" aria-label="Paint tin"><div class="pans" id="pans"></div></div>
 
 <div id="brush" aria-hidden="true"><canvas id="brushArt"></canvas></div>
 
+<div id="ring" aria-hidden="true"></div>
+
 <noscript>This painting app needs JavaScript.</noscript>
-<script src="paint.js?v=8ce98c43"></script>
+<script src="paint.js?v=418a8505"></script>
 </body>
 </html>
