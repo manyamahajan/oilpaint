@@ -13,7 +13,7 @@ stays on the knife, so your next stroke spreads it until it runs out. Press Knif
 new paint covers it. On the **mixing palette**, put paints down and stir: the brush takes up
 the mix, and colours you have used stay as dabs under it.
 
-**Tune it:** brush width, how long the paint lasts (endless by default), thickness, shine and
+**Tune it:** canvas texture (`canvasTexture`), how colourful mixtures are (`vividMix`), brush width, how long the paint lasts (endless by default), thickness, shine and
 pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 
 | Key | Does |
