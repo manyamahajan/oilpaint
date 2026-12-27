@@ -61,6 +61,7 @@ body { position: fixed; inset: 0; }
 .buttons button:hover:not(:disabled) { background: #1f4f88; }
 .buttons button:active:not(:disabled) { background: #173e6e; }
 .buttons button:disabled { background: #e6e9ed; color: #77818d; cursor: default; }
+.buttons button[aria-pressed="true"], .buttons button[aria-pressed="true"]:hover:not(:disabled) { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
 .buttons svg { width: 20px; height: 20px; display: block; margin: 0 -4px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 :focus-visible { outline: 3px solid #1c3fae; outline-offset: 2px; }
 
@@ -82,21 +83,21 @@ body { position: fixed; inset: 0; }
 .tin button.white:hover::after, .tin button.white[aria-pressed="true"]::after { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--ink); }
 .tin button:focus-visible { outline: 3px solid #1c3fae; outline-offset: 4px; z-index: 1; }
 
-@media (max-width: 960px) {
+@media (max-width: 1120px) {
   .toolbar { gap: 10px 14px; font-size: 13px; }
   .readout { width: 276px; }
   .wedge { width: 100px; }
   .buttons button { padding: 0 11px; }
 }
-@media (min-width: 641px) and (max-width: 959px) { .toolbar { max-width: 490px; } .wedge { width: 160px; } }
+@media (min-width: 641px) and (max-width: 1120px) { .toolbar { max-width: 580px; } .wedge { width: 160px; } }
 @media (max-width: 640px) {
   :root { --edge: 8px; }
   .toolbar { gap: 8px 14px; padding: 9px 10px; right: calc(var(--edge) + env(safe-area-inset-right)); font-size: 13px; }
   .readout { flex: 1 1 170px; width: auto; min-width: 0; }
   .readout p { overflow: hidden; text-overflow: ellipsis; }
   .wedge { width: 112px; }
-  .buttons { width: 100%; gap: 4px; flex-wrap: nowrap; }
-  .buttons button { padding: 0 clamp(3px, 1.1vw, 9px); min-width: 32px; flex: 1 1 auto; font-size: clamp(9.5px, 3vw, 13px); }
+  .buttons { width: 100%; gap: 4px; }
+  .buttons button { padding: 0 clamp(3px, 1.1vw, 9px); min-width: 32px; flex: 1 1 auto; font-size: 12px; }
   .buttons svg { margin: 0 auto; }
 }
 @media (max-height: 480px) { :root { --tin: 260px; } }

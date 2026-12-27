@@ -12,6 +12,7 @@ const SETTINGS = {
   shine: 0.8,          // strength of the glossy highlights: 0 = matt, 1 = very wet
   pigmentMix: 0.65,    // how colours mix: 0 = like light (blue + yellow = grey), 1 = like pigment (green)
   pickUp: 1,           // how fast the bristles pick up colour they pass through
+  blender: 0.6,        // how strongly the blender brush mixes: 0.3 = gentle, 1 = strong
   shadow: 0.42,        // strength of the shadow that thick paint casts on the white
   spacing: 0.8,        // the brush is pressed down once per this many px
   maxPixelRatio: 2,    // sharpness limit, to keep large screens fast
@@ -28,6 +29,9 @@ const PAINTS = [
 ].map(([name, hex]) => ({
   name, hex, rgb: [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
 }));
+
+// The blender is a clean brush: no paint of its own, it only moves what is there.
+const BLENDER = { name: 'blender', blends: true, rgb: [128, 128, 128] };
 
 /* ---------- small helpers ---------- */
 const $ = id => document.getElementById(id);
@@ -251,7 +255,7 @@ const brush = { paint: null, left: 0, size: SETTINGS.brushWidth };
 function phoneFactor() { return Math.min(innerWidth, innerHeight) < 600 ? SETTINGS.phoneScale : 1; }
 function brushWidth() { return brush.size * phoneFactor(); }
 const ENDLESS = SETTINGS.paintLasts === Infinity;
-function paintLeft() { return !brush.paint ? 0 : ENDLESS ? 1 : brush.left / SETTINGS.paintLasts; }   // 1 = fresh dip, 0 = dry
+function paintLeft() { return !brush.paint || brush.paint.blends ? 0 : ENDLESS ? 1 : brush.left / SETTINGS.paintLasts; }   // 1 = fresh dip, 0 = dry
 function dip(paint) { finishStroke(); brush.paint = paint; brush.left = SETTINGS.paintLasts; }
 
 function newStroke(x, y, press) {      // x and y are in surface pixels from here on
@@ -263,7 +267,9 @@ function newStroke(x, y, press) {      // x and y are in surface pixels from her
     grooves: Math.pow(width / 34, 0.6),       // wide brushes get more grooves, not fatter ones
     seed: row, wide: 1, fat: 1, end: 0,
     hair: new Float32Array(N + 1), fine: new Float32Array(N + 1), rag: new Float32Array(N + 1),
-    col: new Float32Array((N + 1) * 3), base: null   // base: the colour each bristle was loaded with
+    col: new Float32Array((N + 1) * 3), base: null,  // base: the colour each bristle was loaded with
+    blends: !!brush.paint.blends,             // the blender: what each bristle is carrying
+    held: new Float32Array(N + 1), high: new Float32Array(N + 1), clean: new Uint8Array(N + 1).fill(1)
   };
   for (let i = 0; i <= N; i++) {
     const t = (Math.random() - 0.5) * 0.12;
@@ -322,6 +328,7 @@ function dab(s, x, y) {
       const hair = hairs[j] * (1 - e) + hairs[j + 1] * e;
       const grain = grainy ? noise(px / S / 1.7, py / S / 1.7) : 0.5;     // dry-brush grain
       const i = py * W + px, had = a[i];
+      if (s.blends) { stir(s, i, j, foot, had, hair, rate); continue; }
       // the last of the paint fades out to nothing
       const wet = clamp((load * 1.75 + hair * 1.5 + grain * 0.45 - 1.02) * 3, 0, 1) * fade * foot;
       // a brush dragged through wet paint pushes it around and mixes it, even once it is dry
@@ -347,6 +354,36 @@ function dab(s, x, y) {
         else if (feed > 0) col[b] = blend(mine, base[b], feed);
       }
     }
+  }
+}
+
+// The blender, for one pixel i under bristle j.
+function stir(s, i, j, foot, had, hair, rate) {
+  const { z, a, p } = layer, { col, held, high } = s, q = i * 3, b = j * 3;
+  if (had > 0.5) {
+    if (s.clean[j]) {                  // first touch: the bristle takes on the colour it lands in
+      s.clean[j] = 0; high[j] = z[i];
+      for (let k = 0; k < 3; k++) col[b + k] = Math.max(3, p[q + k]);
+    }
+    const mix = foot * had * SETTINGS.blender * (0.10 + 0.22 * hair), take = Math.max(foot, 0.6) * 0.011 * rate;
+    for (let k = 0; k < 3; k++) {
+      const mine = col[b + k], there = Math.max(3, p[q + k]);
+      p[q + k] = blend(there, mine, mix) + 0.5 * (mine > there);
+      col[b + k] = blend(mine, there, take);
+    }
+    high[j] += (z[i] - high[j]) * take;
+    if (had > 0.9) held[j] += (1 - held[j]) * 0.03 * rate;           // only real paint loads it, not its own film
+    z[i] += (high[j] * (0.7 + 0.6 * hair) - z[i]) * mix * 0.7;       // level the ridges, leave soft brush marks
+  }
+  if (had < 0.9) {
+    // drag a thin film a little way onto the white; it runs out quickly
+    held[j] -= held[j] * 0.004 * rate;
+    const film = foot * clamp(held[j] * (0.55 + 0.9 * hair) - 0.35, 0, 0.85);
+    if (film <= had) return;
+    const more = (film - had) * 0.5, t = more / (had + more);
+    for (let k = 0; k < 3; k++) p[q + k] = had < 0.02 ? col[b + k] : blend(Math.max(3, p[q + k]), col[b + k], t);
+    a[i] = had + more;
+    z[i] = Math.max(z[i], high[j] * 0.45 * a[i]);
   }
 }
 
@@ -505,6 +542,7 @@ function drawBrush() {
   brushArt.style.cssText = `width:${w}px;height:${h}px;left:${-w * TIP[0]}px;top:${-h * TIP[1]}px`;
   const c = brushArt.getContext('2d');
   c.drawImage(brushImage, 0, 0);
+  if (brush.paint.blends) return;      // the blender's bristles stay clean
   // Wet the bristles: colour them, but let the hairs show through.
   c.beginPath(); c.moveTo(727, 118); c.lineTo(752, 106); c.lineTo(790, 97); c.lineTo(840, 82); c.lineTo(840, 91);
   c.lineTo(806, 112); c.lineTo(775, 143); c.lineTo(745, 160); c.closePath(); c.clip();
@@ -537,10 +575,19 @@ function buildTin() {
     if (i < 12) { b.style.left = 2.3 + 16.08 * (i % 6) + '%'; b.style.top = (i < 6 ? 3.48 : 52.32) + '%'; pans.append(b); }
     else { b.className = 'white'; $('tin').append(b); }
     b.addEventListener('click', () => {
-      dip(paint); dipAt = performance.now();
-      pressed(b); drawBrush(); updateButtons(); shown.text = '';
+      dipAt = performance.now(); lastPaint = b;
+      pick(paint, b);
     });
   });
+}
+let lastPaint = null;
+function pick(paint, button) {
+  dip(paint); pressed(button); drawBrush(); updateButtons(); shown.text = '';
+}
+function toggleBlender() {             // a second press goes back to the last paint
+  if (!brush.paint || !brush.paint.blends) pick(BLENDER, null);
+  else if (lastPaint) lastPaint.click();
+  else putDown();
 }
 function pressed(button) {
   for (const b of $('tin').querySelectorAll('button')) b.setAttribute('aria-pressed', b === button);
@@ -558,20 +605,22 @@ function say(text) { notice = text; noticeUntil = performance.now() + 2200; }
 function updateStatus(now) {
   const f = paintLeft();
   let text = 'Pick a paint from the tin';
-  if (brush.paint) text = f <= 0 ? 'Out of paint. The brush still blends' : (f < 0.25 ? 'Running low on ' : 'Painting with ') + brush.paint.name;
+  if (brush.paint && brush.paint.blends) text = 'Blending wet paint';
+  else if (brush.paint) text = f <= 0 ? 'Out of paint. The brush still blends' : (f < 0.25 ? 'Running low on ' : 'Painting with ') + brush.paint.name;
   if (now < noticeUntil) text = notice;
   if (text !== shown.text) $('status').textContent = shown.text = text;
   const left = Math.ceil(f * 200) / 2;
   if (left !== shown.left || brush.paint !== shown.paint) {
     shown.left = left; shown.paint = brush.paint;
     $('gaugeFill').style.transform = `scaleX(${left / 100})`;
-    if (brush.paint) $('gaugeFill').style.background = brush.paint.hex;
+    if (brush.paint && brush.paint.hex) $('gaugeFill').style.background = brush.paint.hex;
     $('gauge').setAttribute('aria-valuenow', Math.round(left));
   }
 }
 function updateButtons() {
   $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length;
   $('down').disabled = !brush.paint;
+  $('blend').setAttribute('aria-pressed', !!brush.paint && !!brush.paint.blends);
 }
 function setSize(v) {
   finishStroke();
@@ -602,6 +651,7 @@ function save() {
 
 $('undo').addEventListener('click', () => travel(undoStack, redoStack));
 $('redo').addEventListener('click', () => travel(redoStack, undoStack));
+$('blend').addEventListener('click', toggleBlender);
 $('wipe').addEventListener('click', wipe);
 $('save').addEventListener('click', save);
 $('down').addEventListener('click', putDown);
@@ -612,6 +662,7 @@ addEventListener('keydown', e => {
   else if (cmd && k === 'z') { e.preventDefault(); e.shiftKey ? travel(redoStack, undoStack) : travel(undoStack, redoStack); }
   else if (cmd && k === 'y') { e.preventDefault(); travel(redoStack, undoStack); }
   else if (cmd && k === 's') { e.preventDefault(); save(); }
+  else if (!cmd && !e.altKey && k === 'b') toggleBlender();
   else if (!cmd && (k === '[' || k === ']')) setSize(brush.size + (k === ']' ? 4 : -4));
 });
 addEventListener('resize', () => { finishStroke(); fitSurface(); setSize(brush.size); });

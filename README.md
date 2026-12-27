@@ -12,6 +12,7 @@ pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 | Key | Does |
 | --- | --- |
 | `Esc` | Put the brush down |
+| `B` | Blender brush on / back to your last paint |
 | `[` / `]` | Smaller / larger brush |
 | `Ctrl/Cmd + Z` | Undo |
 | `Ctrl/Cmd + Shift + Z` or `Ctrl + Y` | Redo |
