@@ -13,6 +13,7 @@ const SETTINGS = {
   pigmentMix: 0.65,    // how colours mix: 0 = like light (blue + yellow = grey), 1 = like pigment (green)
   pickUp: 1,           // how fast the bristles pick up colour they pass through
   blender: 0.6,        // how strongly the blender brush mixes: 0.3 = gentle, 1 = strong
+  knifeBody: 1.35,       // how thick the palette knife lays paint on (1 = like a brush)
   shadow: 0.42,        // strength of the shadow that thick paint casts on the white
   spacing: 0.8,        // the brush is pressed down once per this many px
   maxPixelRatio: 2,    // sharpness limit, to keep large screens fast
@@ -166,9 +167,10 @@ function shade(L, x0, y0, w, h, out, stride) {
   // three taps along the light, so the shadow has a soft edge
   const s1 = Math.round(1.6 * S), t1 = Math.round(2.2 * S);
   const s0 = Math.round(0.8 * S), t0 = Math.round(1.1 * S), s2 = Math.round(2.5 * S), t2 = Math.round(3.4 * S);
+  const s3 = Math.round(3.3 * S), t3 = Math.round(4.5 * S), s4 = Math.round(4.1 * S), t4 = Math.round(5.6 * S);   // only thick slabs reach this far
 
   // Gather the height of wet and dry paint together, with a margin for the taps.
-  const pad = t2 + 1, sw = w + pad + 1, shh = h + pad + 1;
+  const pad = t4 + 1, sw = w + pad + 1, shh = h + pad + 1;
   if (relief.length < sw * shh) { relief = new Float32Array(sw * shh); wetRelief = new Float32Array(sw * shh); coverage = new Float32Array(sw * shh); }
   const F = relief, V = wetRelief, C = coverage;
   for (let y = 0, o = 0; y < shh; y++) {
@@ -179,13 +181,13 @@ function shade(L, x0, y0, w, h, out, stride) {
       if (dry && dry.a[i]) { F[o] += dry.z[i] / DZ; C[o] = wet + dry.a[i] / 255 * (1 - wet); }
     }
   }
-  const o0 = t0 * sw + s0, o1 = t1 * sw + s1, o2 = t2 * sw + s2;
+  const o0 = t0 * sw + s0, o1 = t1 * sw + s1, o2 = t2 * sw + s2, o3 = t3 * sw + s3, o4 = t4 * sw + s4;
   for (let y = 0; y < h; y++) {
     let o = y * stride * 4, f = (y + pad) * sw + pad, i = (y0 + y) * W + x0;
     for (let x = 0; x < w; x++, o += 4, f++, i++) {
       const cover = C[f], wet = a[i];
       let sh = 0;
-      if (cover < 0.996) sh = (Math.min(1, F[f - o0] * C[f - o0]) * 0.4 + Math.min(1, F[f - o1] * C[f - o1]) * 0.4 + Math.min(1, F[f - o2] * C[f - o2]) * 0.2) * SETTINGS.shadow;
+      if (cover < 0.996) sh = (Math.min(1, F[f - o0] * C[f - o0]) * 0.4 + Math.min(1, F[f - o1] * C[f - o1]) * 0.4 + Math.min(1, F[f - o2] * C[f - o2]) * 0.2 + clamp(F[f - o3] * C[f - o3] - 1, 0, 1) * 0.16 + clamp(F[f - o4] * C[f - o4] - 1, 0, 1) * 0.08) * SETTINGS.shadow;
       let R = 255 + (SHADE[0] - 255) * sh, G = 255 + (SHADE[1] - 255) * sh, B = 255 + (SHADE[2] - 255) * sh;
       if (cover >= 0.004) {
         const nx = (F[f - 1] - F[f + 1]) * k, ny = (F[f - sw] - F[f + sw]) * k;
@@ -194,7 +196,7 @@ function shade(L, x0, y0, w, h, out, stride) {
         let r = p[q], g = p[q + 1], b = p[q + 2], gloss = 1;
         if (dry && dry.a[i] && wet < 0.996) {   // dry paint: less shiny, and wet paint casts a shadow on it
           const under = dry.a[i] / 255 * (1 - wet), d = under / cover;
-          const s = 1 - (Math.min(1, V[f - o0]) * 0.4 + Math.min(1, V[f - o1]) * 0.4 + Math.min(1, V[f - o2]) * 0.2) * SETTINGS.shadow;
+          const s = 1 - (Math.min(1, V[f - o0]) * 0.4 + Math.min(1, V[f - o1]) * 0.4 + Math.min(1, V[f - o2]) * 0.2 + clamp(V[f - o3] - 1, 0, 1) * 0.16 + clamp(V[f - o4] - 1, 0, 1) * 0.08) * SETTINGS.shadow;
           r += (dry.p[q] * s - r) * d; g += (dry.p[q + 1] * s - g) * d; b += (dry.p[q + 2] * s - b) * d;
           gloss = 1 - 0.65 * d;
         }
@@ -381,7 +383,8 @@ function newStroke(x, y, press) {      // x and y are in surface pixels from her
   };
   for (let i = 0; i <= N; i++) {
     const t = (Math.random() - 0.5) * (kind === 3 ? 0.05 : 0.12);
-    s.rag[i] = noise(i / 9, row + 90) * 0.75 + noise(i / 2, row + 91) * 0.35 - 0.55;
+    s.rag[i] = kind === 3 ? noise(i / 15, row + 90) * 0.9 + noise(i / 5, row + 91) * 0.2 - 0.55
+      : noise(i / 9, row + 90) * 0.75 + noise(i / 2, row + 91) * 0.35 - 0.55;
     s.fine[i] = Math.random();
     for (let c = 0; c < 3; c++) s.col[i * 3 + c] = clamp(t > 0 ? rgb[c] + (255 - rgb[c]) * t : rgb[c] * (1 + t), 3, 255);
   }
@@ -422,7 +425,7 @@ function dab(s, x, y) {
   const round = kind === 1, fan = kind === 2, knife = kind === 3;
   const R = Math.max(1.2 * Math.sqrt(S), s.half * (round || knife ? 1 : s.wide) * s.press * s.taper);
   const T = round ? R * 0.95 : Math.max(2.2, R * (fan ? 0.09 : knife ? 0.13 : 0.2));
-  const ragged = T * (round ? 0 : fan ? 1.6 : knife ? 0.5 : 2.4), arc = fan ? R * 0.2 : 0;
+  const ragged = knife && !s.scrapes ? Math.min(R * 0.55, 14 * S) : T * (round ? 0 : fan ? 1.6 : knife ? 0.5 : 2.4), arc = fan ? R * 0.2 : 0;
   const c = Math.cos(s.dir), n = Math.sin(s.dir);
   const load = paintLeft(), grainy = load <= 0.75;
   const blob = (0.5 * Math.exp(-s.len / (10 * S)) + s.end) * (fan ? 0.2 : 1);   // extra paint where a stroke starts and stops
@@ -432,6 +435,12 @@ function dab(s, x, y) {
   // On the palette a dip gives up its paint over a short distance. After that the
   // bristles only take up the mix, so stirring evens it out.
   const stirring = surf === palette, pull = stirring ? 0.5 + 8 * (1 - brush.dose) : 1, top = stirring ? 6 * brush.dose : 1;
+  // A loaded knife: the edges wander, and paint squeezed out from under the blade banks up along them.
+  const t = s.len / S, slab = knife && !s.scrapes, body = SETTINGS.knifeBody * SETTINGS.thickness;
+  const edgeL = slab ? 1 - 0.13 * noise(t / 13, s.seed + 5) - 0.05 * noise(t / 3.5, s.seed + 6) : 1;
+  const edgeR = slab ? 1 - 0.13 * noise(t / 13, s.seed + 15) - 0.05 * noise(t / 3.5, s.seed + 16) : 1;
+  const bankL = 0.35 + 1.1 * noise(t / 17, s.seed + 25), bankR = 0.35 + 1.1 * noise(t / 17, s.seed + 35);
+  const bankWide = clamp(3.2 * S / R, 0.05, 0.2), chatter = slab ? 0.3 * (noise(t / 6, s.seed + 45) - 0.5) + 0.3 * (noise(t / 21, s.seed + 46) - 0.5) : 0;
   const along = T + ragged * 0.57 + arc;                       // furthest a ragged bristle can reach
   const ex = Math.abs(n) * R + Math.abs(c) * along, ey = Math.abs(c) * R + Math.abs(n) * along;
   const x0 = Math.max(0, Math.floor(x - ex)), x1 = Math.min(W - 1, Math.ceil(x + ex));
@@ -452,8 +461,8 @@ function dab(s, x, y) {
       const f = (v + 1) * 0.5 * N, j = f | 0, e = f - j;
       const u = Math.abs(dx * c + dy * n + (rag[j] * (1 - e) + rag[j + 1] * e) * ragged + arc * v * v) / T;
       if (u >= 1) continue;
-      const av = v < 0 ? -v : v;
-      let side, foot;
+      let av = v < 0 ? -v : v, side, foot;
+      if (slab) { av /= v < 0 ? edgeL : edgeR; if (av >= 1) continue; }
       if (round) {
         const d = Math.sqrt(v * v + u * u);
         if (d >= 1) continue;
@@ -466,7 +475,7 @@ function dab(s, x, y) {
         side *= t; foot *= t;
       } else if (knife) {
         if (s.scrapes) { scrape(py * W + px, av, foot, hair); continue; }
-        hair = 0.55 + (hair - 0.5) * 0.24;                                // a blade leaves almost no grooves
+        hair = 0.55 + (hair - 0.5) * 0.34;                                // a blade leaves only faint grooves
       } else if (round) hair = 0.35 + hair * 0.4 + (1 - v * v) * 0.18;    // a rounded bead of paint
       const grain = grainy ? noise(px / S / 1.7, py / S / 1.7) : 0.5;     // dry-brush grain
       const i = py * W + px, had = a[i];
@@ -476,8 +485,11 @@ function dab(s, x, y) {
       const smear = had > 0.05 ? foot * had * (0.22 + 0.3 * hair) : 0;
       if (wet <= 0 && smear < 0.01) continue;
       if (wet > 0) {
-        const r = (av - 0.9) / 0.075, rim = round || fan ? 0 : Math.exp(-r * r);   // slightly raised edges
-        const h = thick * (0.12 + full * (1.05 * hair + rim * (knife ? 0.75 : 0.4) * (0.3 + hair)) + blob * (0.4 + hair)) + Math.min(0.5, z[i]) * 0.22;
+        const r = (av - 0.9) / 0.075, rim = round || fan || slab ? 0 : Math.exp(-r * r);   // slightly raised edges
+        const r2 = (1 - bankWide - av) / bankWide;
+        const h = slab ? body * (0.8 + 0.8 * (noise((px * 0.8 + py * 0.6) / S / 17, (py * 0.8 - px * 0.6) / S / 17) - 0.5) + 0.55 * (noise((px * 0.6 - py * 0.8) / S / 8 + 40, (py * 0.6 + px * 0.8) / S / 8) - 0.5) + 1.3 * (hair - 0.55) + chatter   // buttery, uneven body
+          + Math.exp(-r2 * r2) * (v < 0 ? bankL : bankR) * 0.9 + blob * (0.7 + 2.2 * hairs[j])) + Math.min(1.2, z[i]) * 0.25
+          : thick * (0.12 + full * (1.05 * hair + rim * 0.4 * (0.3 + hair)) + blob * (0.4 + hair)) + Math.min(0.5, z[i]) * 0.22;
         z[i] += (h - z[i]) * wet * 0.55;
         // cover never passes the brush's own soft edge, so the sides stay smooth
         const more = had + (1 - had) * wet;
@@ -485,8 +497,9 @@ function dab(s, x, y) {
       } else z[i] *= 1 - smear * 0.03;                                    // smudging softens the ridges
       // New paint mixes with what is under it instead of covering it, and the brush
       // picks up some of that colour and carries it along. Bare white never mixes in.
-      const mix = had < 0.02 ? 1 : Math.max(had > 0.3 ? 0.4 * wet : wet, smear * 0.4), odd = (px + py) & 1;
-      const take = odd && had > 0.02 ? Math.min(0.5, (0.008 + smear * 0.06) * rate * pull) : 0;
+      const mix = had < 0.02 ? 1 : slab ? wet * clamp(0.35 + (hair - 0.5) * 4, 0.06, 0.8) :   // lies on top, with streaks of what was there
+        Math.max(had > 0.3 ? 0.4 * wet : wet, smear * 0.4), odd = (px + py) & 1;
+      const take = odd && had > 0.02 ? Math.min(0.5, (0.008 + smear * (slab && !stirring ? 0.02 : 0.06)) * rate * pull) : 0;
       const feed = odd ? Math.min(0.5, 0.008 * load * rate * top) : 0;                   // paint in the brush tops the bristles up
       for (let k = 0, q = i * 3, b = j * 3; k < 3; k++, q++, b++) {
         const mine = col[b], there = p[q] < 3 ? 3 : p[q];
@@ -695,7 +708,7 @@ function endStroke() {
     catchUp();
     if (s.kind === 1 || s.kind === 2) flick(s);
     else if (s.kind !== 4 && !s.scrapes) {
-      s.end = 0.35;                    // a little ridge where the brush lifts off
+      s.end = s.kind === 3 ? 0.65 : 0.35;    // a little ridge where the brush lifts off
       dab(s, s.mx, s.my); dab(s, s.mx, s.my);
     }
   }

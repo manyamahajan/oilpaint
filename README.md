@@ -8,7 +8,7 @@ branch → `main`, `/ (root)`).
 
 **Tools:** flat, round and fan brushes, a palette knife, a blender and an eyedropper.
 The knife is clean when you pick it up and scrapes wet paint off; pick a colour and it
-spreads flat slabs. Press Knife again to wipe it clean. **Let it dry** fixes the painting so
+spreads thick, buttery slabs (`knifeBody` in `SETTINGS` sets how thick). Press Knife again to wipe it clean. **Let it dry** fixes the painting so
 new paint covers it. On the **mixing palette**, put paints down and stir: the brush takes up
 the mix, and colours you have used stay as dabs under it.
 
