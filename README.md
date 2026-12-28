@@ -16,7 +16,7 @@ the mix, and colours you have used stay as dabs under it.
 **Oil pastels:** the switch on the left changes between oil paints and oil pastels, on the same
 picture. A pastel catches on the canvas weave, so one pass is grainy and more passes fill it in.
 Use the tip, the side of the stick for broad strokes, the paper stump to smudge and the knife to
-scrape (`pastelBody` in `SETTINGS` sets how heavy it is).
+scrape (`pastelBody` and `waxBody` in `SETTINGS` set how heavy and how thick it is).
 
 **Tune it:** canvas texture (`canvasTexture`), how colourful mixtures are (`vividMix`), brush width, how long the paint lasts (endless by default), thickness, shine and
 pigment mixing are all in `SETTINGS` at the top of `paint.js`.

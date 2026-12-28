@@ -19,6 +19,7 @@ const SETTINGS = {
   shadow: 0.42,        // strength of the shadow that thick paint casts on the white
   oil: 0.6,              // how quickly linseed oil smooths out brush marks: 0.3 = gentle, 1 = at once
   pastelBody: 1,         // how much pastel goes down in one pass: 0.5 = light and grainy, 2 = heavy and solid
+  waxBody: 1,            // how thick the pastel builds up: 0.5 = thin, 1 = waxy, 2 = like candle wax
   spacing: 0.8,        // the brush is pressed down once per this many px
   maxPixelRatio: 2,    // sharpness limit, to keep large screens fast
   undoSteps: 40,       // most undo steps kept
@@ -241,7 +242,7 @@ function shade(L, x0, y0, w, h, out, stride) {
         const nx = (F[f - 1] - F[f + 1]) * k, ny = (F[f - sw] - F[f + sw]) * k;
         const l = 1 / Math.sqrt(nx * nx + ny * ny + 1);
         const lit = (-0.48 * nx - 0.56 * ny + 0.675) * l, glint = (-0.262 * nx - 0.306 * ny + 0.915) * l, q = i * 3;
-        let r = p[q], g = p[q + 1], b = p[q + 2], gloss = 1;
+        let r = wet > 0 ? p[q] : 0, g = wet > 0 ? p[q + 1] : 0, b = wet > 0 ? p[q + 2] : 0, gloss = 1;
         if (dry && dry.a[i] && wet < 0.996) {   // dry paint: less shiny, and wet paint casts a shadow on it
           const under = dry.a[i] / 255 * (1 - wet), d = under / cover;
           const s = 1 - (Math.min(1, V[f - o0]) * 0.4 + Math.min(1, V[f - o1]) * 0.4 + Math.min(1, V[f - o2]) * 0.2 + clamp(V[f - o3] - 1, 0, 1) * 0.16 + clamp(V[f - o4] - 1, 0, 1) * 0.08) * SETTINGS.shadow;
@@ -610,14 +611,14 @@ function loadScraped(s) {
 }
 
 /* Oil pastel: soft wax that rubs off on the high threads of the canvas and skips the hollows.
-   One pass leaves the weave showing through; going over it again fills it in. It lies on top
-   of what is there rather than mixing with it; the paper stump does the blending. */
+   One pass leaves the weave showing through; going over it again fills it in and builds it up.
+   The stick drags some of the colour under it along, so layers blend as they are worked together. */
 const waxDepth = s => s.kind === 7 ? s.half : Math.max(3 * S, s.half * 0.15);   // half the length of the mark along the stroke
 let sideDir = 0;                       // which way the stick on its side was last pulled
 function waxDab(s, x, y) {
   bristles(s);
   if (!weave) makeWeave();
-  const { w: W, h: H, z, a, p } = layer, { hair: hairs, col } = s, side = s.kind === 8;
+  const { w: W, h: H, z, a, p } = layer, { hair: hairs, col, base } = s, side = s.kind === 8;
   const hard = clamp(s.press, 0.6, 1.15), R = Math.max(1.3 * S, s.half * (side ? 1 : 0.7 + 0.3 * hard)), T = side ? waxDepth(s) : R;
   const c = Math.cos(s.dir), n = Math.sin(s.dir);
   if (side) sideDir = s.dir;
@@ -628,7 +629,8 @@ function waxDab(s, x, y) {
   remember(x0, y0, x1, y1);
   markDirty(x0, y0, x1, y1);
   // measured by distance, so speed, brush size and pauses do not change how much wax goes down
-  const rate = 3.4 * SETTINGS.pastelBody * s.gap / (2 * T) * s.moved, need = (side ? 0.45 : 0.38) - 0.45 * (hard - 1);
+  const rate = 3.4 * SETTINGS.pastelBody * s.gap / (2 * T) * s.moved, need = (side ? 0.41 : 0.33) - 0.45 * (hard - 1);
+  const body = SETTINGS.waxBody * SETTINGS.thickness, drag = 0.016 * Math.min(3, Math.pow(34 / s.half, 2)) * SETTINGS.pickUp, t = s.len / S;
   for (let py = y0; py <= y1; py++) {
     const dy = py - y;
     let from = x0 - x, to = x1 - x;
@@ -643,20 +645,28 @@ function waxDab(s, x, y) {
       const f = (v + 1) * 0.5 * N, j = f | 0, i = py * W + px, q = i * 3, had = a[i];
       const fine = noise(px / S / 0.85, py / S / 0.85);
       const tooth = 0.50 * fine + 0.18 * noise(px / S / 2 + 70, py / S / 2) + 0.32 * (1 - weave[py % weaveSize * weaveSize + px % weaveSize]);
-      const e2 = d * d, touch = clamp((tooth + 0.5 * (hairs[j] - 0.5) - need - 0.16 * e2 * e2) * 6, 0.014 * (1 - e2), 1);
+      const e2 = d * d, touch = clamp((tooth + 0.5 * (hairs[j] - 0.5) - need + 0.16 * had - 0.16 * e2 * e2) * 6, 0.014 * (1 - e2), 1);
       const put = 1 - Math.exp(-rate * touch);
       const cover = had + (1 - had) * put, o = j * 3;
       if (cover < 0.004) continue;
       if (had < 0.02) { p[q] = col[o]; p[q + 1] = col[o + 1]; p[q + 2] = col[o + 2]; }
       else {
-        mix3(Math.max(3, p[q]), Math.max(3, p[q + 1]), Math.max(3, p[q + 2]), col[o], col[o + 1], col[o + 2], Math.min(1, put / cover));
-        const dither = fine - 0.5;
+        const r0 = Math.max(3, p[q]), g0 = Math.max(3, p[q + 1]), b0 = Math.max(3, p[q + 2]), dither = fine - 0.5;
+        mix3(r0, g0, b0, col[o], col[o + 1], col[o + 2], Math.min(1, put / cover) * 0.92);
         p[q] = MIX[0] + dither; p[q + 1] = MIX[1] + dither; p[q + 2] = MIX[2] + dither;
+        if ((px + py) & 1) {                                     // the tip picks up colour, then wears clean again
+          mix3(col[o], col[o + 1], col[o + 2], r0, g0, b0, Math.min(0.4, drag * had * touch));
+          for (let k = 0; k < 3; k++) col[o + k] = blend(MIX[k], base[o + k], Math.min(0.3, drag * 0.6));
+        }
       }
       a[i] = cover;
-      const high = SETTINGS.thickness * (0.06 + 0.30 * tooth + (fine > 0.8 ? (fine - 0.8) * 1.1 : 0));   // waxy, with a few crumbs
-      if (high > z[i]) z[i] += (high - z[i]) * put;
-      else z[i] += (Math.max(high, z[i] * 0.94) - z[i]) * put;
+      // Thick wax: lumpy where it caught, drawn out in streaks along the stroke, and pushed up at the sides.
+      const rim = side ? 0 : Math.exp(-(((v < 0 ? -v : v) - 0.8) ** 2) / 0.012) * 0.34;
+      const lump = noise(px / S / 3.4 + 20, py / S / 3.4 + t / 300);
+      const crumb = fine > 0.74 ? (fine - 0.74) * 1.1 : 0;
+      const full = body * (0.20 + 0.34 * tooth + 0.72 * (hairs[j] * (1 - f + j) + hairs[j + 1] * (f - j)) + 0.34 * lump + rim + crumb);
+      if (full > z[i]) z[i] += (full - z[i]) * put * 0.62;       // each pass adds to the last, up to a point
+      else z[i] += (Math.max(full, z[i] * 0.9) - z[i]) * put * 0.5;
     }
   }
 }
@@ -740,7 +750,8 @@ function blendDab(s, x, y) {
   if (x0 > x1 || y0 > y1) return;
   remember(x0, y0, x1, y1);
   markDirty(x0, y0, x1, y1);
-  const power = SETTINGS.blender, G = 1 - PIG;
+  const wax = medium === 'pastels';                // pastel is stiffer: it smears in streaks and stays thick
+  const power = SETTINGS.blender * (wax ? 0.72 : 1), G = 1 - PIG;
   // Four taps around each pixel, turned and stretched at random on every press so no pattern shows.
   const reach = Math.max(1.5, R * (0.14 + 0.36 * Math.random())), turn = Math.random() * 1.571;
   const tx = Math.round(Math.cos(turn) * reach), ty = Math.round(Math.sin(turn) * reach);
@@ -780,7 +791,7 @@ function blendDab(s, x, y) {
       if (cover < 0.004) continue;
 
       const spread = m > 0 ? soft * power * 0.75 : 0;
-      const carry = clean[j] && clean[j1] ? 0 : soft * power * (0.30 + 0.3 * hair);
+      const carry = clean[j] && clean[j1] ? 0 : soft * power * (wax ? 0.12 + 0.75 * hair : 0.30 + 0.3 * hair);
       const fresh = had < 0.02;
       grit = (grit + 1) & 65535;
       const dither = NOISE[grit] - 0.5;                            // keeps very soft gradients from banding
@@ -806,8 +817,8 @@ function blendDab(s, x, y) {
       p[q] = MIX[0] + dither; p[q + 1] = MIX[1] + dither; p[q + 2] = MIX[2] + dither;
       a[i] = cover;
       // level the ridges, but leave faint soft bristle marks
-      const level = sz * 0.25 * (0.70 + 0.58 * hair);
-      z[i] += (level - z[i]) * soft * power * (fresh ? 1 : 0.8);
+      const level = wax ? sz * 0.25 * (0.52 + 0.95 * hair) + 0.16 * SETTINGS.waxBody * cover * (noise(px / S / 1.6, py / S / 1.6) - 0.35) : sz * 0.25 * (0.70 + 0.58 * hair);
+      z[i] += (level - z[i]) * soft * power * (fresh ? 1 : wax ? 0.4 : 0.8);
       if (film > had) z[i] = Math.max(z[i], (high[j] * (1 - e) + high[j1] * e) * 0.35 * film);
 
       if (had > 0.3) {                                             // remember it for the bristle
