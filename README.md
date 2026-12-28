@@ -21,6 +21,7 @@ pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 | `Esc` | Put the brush down |
 | `F` `R` `G` `K` | Flat brush, round brush, fan brush, palette knife |
 | `B` | Blender on / back to your last tool |
+| `O` | Linseed oil: smooths out brush marks without mixing the colours |
 | `I` | Eyedropper |
 | `D` | Dark mode on / off (the picture saves on the surface colour you see) |
 | `M` | Show or hide the mixing palette |

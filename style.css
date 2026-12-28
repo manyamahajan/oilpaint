@@ -106,7 +106,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   right: calc(var(--tin) + var(--edge) + 16px + env(safe-area-inset-right));
   display: flex; align-items: flex-end; gap: 14px;
 }
-.tools { position: relative; flex: 1 1 0; min-width: 0; max-width: 520px; height: calc(var(--plank) + var(--stand)); display: flex; padding: 0 8px; touch-action: manipulation; }
+.tools { position: relative; flex: 1 1 0; min-width: 0; max-width: 560px; height: calc(var(--plank) + var(--stand)); display: flex; padding: 0 8px; touch-action: manipulation; }
 .tools::before { content: ""; position: absolute; inset: auto 0 0; height: var(--plank); border-radius: 8px; background: var(--wood); box-shadow: var(--wood-lift); }
 .tools button { position: relative; flex: 1 1 0; min-width: 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; pointer-events: auto; border-radius: 8px; }
 .tools button:focus-visible { outline-offset: -3px; }
@@ -167,10 +167,10 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   :root { --plank: 28px; --stand: 62px; }
   .tools { padding: 0 3px; }
   .tools::before { border-radius: 6px; }
-  .tools span { margin-bottom: 3px; height: 22px; line-height: 22px; font-size: 11.5px; padding: 0 5px; }
+  .tools span { margin-bottom: 3px; height: 22px; line-height: 22px; font-size: 11px; letter-spacing: -.01em; padding: 0 3px; }
   .art canvas { width: 66px; height: 156px; left: 22px; transform: translateY(20px); }
   .tools button:hover .art canvas { transform: translateY(16px); }
-  .tools .art [data-art="picker"], .tools button:hover .art [data-art="picker"] { transform: translateY(-18px); }
+  .tools .art [data-art="picker"], .tools button:hover .art [data-art="picker"], .tools .art [data-art="oil"], .tools button:hover .art [data-art="oil"] { transform: translateY(-18px); }
   .tools .art [data-art="palette"], .tools button .art [data-art="palette"] { transform: translateY(-42px) !important; }
 }
 

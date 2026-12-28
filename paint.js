@@ -17,6 +17,7 @@ const SETTINGS = {
   blender: 1,          // how strongly the blender brush mixes: 0.3 = gentle, 1 = strong (up to 1.3)
   knifeBody: 1.35,       // how thick the palette knife lays paint on (1 = like a brush)
   shadow: 0.42,        // strength of the shadow that thick paint casts on the white
+  oil: 0.6,              // how quickly linseed oil smooths out brush marks: 0.3 = gentle, 1 = at once
   spacing: 0.8,        // the brush is pressed down once per this many px
   maxPixelRatio: 2,    // sharpness limit, to keep large screens fast
   undoSteps: 40,       // most undo steps kept
@@ -40,6 +41,7 @@ const TOOLS = {
   fan:     { kind: 2, scale: 1.7 },    // grass, hair, clouds
   knife:   { kind: 3, scale: 1.4 },    // clean: scrapes wet paint off. Loaded: spreads flat slabs
   blender: { kind: 4, scale: 1.3 },      // no paint of its own, it only moves what is there
+  oil:     { kind: 6, scale: 1.3 },    // linseed oil: levels brush marks, leaves the colours where they are
   picker:  { kind: 5, scale: 1 }       // takes a colour from the painting
 };
 
@@ -406,7 +408,7 @@ const brush = { paint: null, tool: 'flat', loaded: false, left: 0, size: SETTING
 //   // loaded: paint on the knife
 const paints = () => !!brush.paint && (TOOLS[brush.tool].kind < 3 || (brush.tool === 'knife' && brush.loaded));
 const holding = () => !!brush.paint || TOOLS[brush.tool].kind > 2;
-const canWork = () => paints() || brush.tool === 'knife' || brush.tool === 'blender';
+const canWork = () => paints() || brush.tool === 'knife' || brush.tool === 'blender' || brush.tool === 'oil';
 function phoneFactor() { return Math.min(innerWidth, innerHeight) < 600 ? SETTINGS.phoneScale : 1; }
 function brushWidth() { return brush.size * phoneFactor() * TOOLS[brush.tool].scale; }
 const ENDLESS = SETTINGS.paintLasts === Infinity;
@@ -441,6 +443,7 @@ function newStroke(x, y, press) {      // x and y are in surface pixels from her
   }
   s.base = s.col.slice();
   if (s.blends) s.gap = Math.max(S, s.half * 0.17);      // a soft brush needs fewer presses
+  if (kind === 6) s.gap = Math.max(S, s.half * 0.28);
   if (kind === 2) s.gap = SETTINGS.spacing * S * Math.max(0.8, width / 60);
   if (kind === 3) s.gap = SETTINGS.spacing * S * Math.max(0.9, width / 42);
   return s;
@@ -472,6 +475,7 @@ function bristles(s) {
 // Press the brush down once at x, y.
 function dab(s, x, y) {
   if (s.blends) { blendDab(s, x, y); return; }
+  if (s.kind === 6) { oilDab(s, x, y); return; }
   bristles(s);
   const { w: W, h: H, z, a, p } = layer, { rag, hair: hairs, col, base, kind, tine } = s;
   const round = kind === 1, fan = kind === 2, knife = kind === 3;
@@ -596,6 +600,72 @@ function loadScraped(s) {
   }
   setOwn(mean, 'scraped paint');
   brush.streaks = streaks; brush.scraped = Math.max(80, far);
+}
+
+/* Linseed oil: the paint flows level, so grooves and ridges sink into one smooth, still thick
+   layer. Fine streaks of colour even out too, but where two colours meet they stay apart. */
+let flow = [], flowTmp = new Float32Array(0);
+function boxBlur(from, to, w, h, r) {            // along the rows, turned on its side: run twice for both ways
+  const k = 1 / (2 * r + 1);
+  for (let y = 0; y < h; y++) {
+    const o = y * w;
+    let sum = 0;
+    for (let x = 0; x < r && x < w; x++) sum += from[o + x];
+    for (let x = 0; x < w; x++) {
+      if (x + r < w) sum += from[o + x + r];
+      if (x - r - 1 >= 0) sum -= from[o + x - r - 1];
+      to[x * h + y] = sum * k;
+    }
+  }
+}
+function oilDab(s, x, y) {
+  const { w: W, h: H, dry } = layer, R = s.half * s.press, g = S >= 1.5 ? 2 : 1,
+    r = Math.max(2, Math.round(Math.min(R * 0.3, 7 * S) / g)), pad = (2 * r + 1) * g;   // g: averages are worked out on a coarser grid
+  const x0 = Math.max(0, Math.floor(x - R)), x1 = Math.min(W - 1, Math.ceil(x + R));
+  const y0 = Math.max(0, Math.floor(y - R)), y1 = Math.min(H - 1, Math.ceil(y + R));
+  if (x0 > x1 || y0 > y1) return;
+  remember(x0, y0, x1, y1);
+  markDirty(x0, y0, x1, y1);
+  if (dry) for (let ty = y0 / TILE | 0; ty <= (y1 / TILE | 0); ty++) for (let tx = x0 / TILE | 0; tx <= (x1 / TILE | 0); tx++) {
+    const t = step.get(ty * 1024 + tx);
+    if (!('dry' in t)) t.dry = copyTile(tx, ty, dry);
+  }
+  const bx = Math.max(0, x0 - pad) & ~1, by = Math.max(0, y0 - pad) & ~1;
+  const w = Math.ceil((Math.min(W, x1 + pad + 1) - bx) / g), h = Math.ceil((Math.min(H, y1 + pad + 1) - by) / g);
+  if (flowTmp.length < w * h) { flowTmp = new Float32Array(w * h); flow = [0, 1, 2, 3, 4, 5].map(() => new Float32Array(w * h)); }
+  const [fw, fz, fr, fg, fb, fs] = flow;
+  for (const { z, a, p, full, tall } of dry ? [{ ...layer, full: 1, tall: 1 }, { ...dry, full: 255, tall: DZ }] : [{ ...layer, full: 1, tall: 1 }]) {
+    let any = false;
+    for (const f of flow) f.fill(0, 0, w * h);
+    for (let py = by, ye = Math.min(H, by + h * g); py < ye; py++) for (let px = bx, xe = Math.min(W, bx + w * g), i = py * W + bx; px < xe; px++, i++) {
+      if (a[i] <= 0) continue;                                   // bare canvas has no height or colour to give
+      const c = a[i] / full, q = i * 3, o = ((py - by) / g | 0) * w + ((px - bx) / g | 0), cr = p[q], cg = p[q + 1], cb = p[q + 2];
+      any = true;
+      fw[o] += c; fz[o] += z[i] * c; fr[o] += cr * c; fg[o] += cg * c; fb[o] += cb * c; fs[o] += (cr * cr + cg * cg + cb * cb) * c;
+    }
+    if (!any) continue;
+    s.wetted = true;
+    for (const f of flow) for (let pass = 0; pass < 2; pass++) { boxBlur(f, flowTmp, w, h, r); boxBlur(flowTmp, f, h, w, r); }
+    for (let py = y0; py <= y1; py++) for (let px = x0; px <= x1; px++) {
+      const d = ((px - x) ** 2 + (py - y) ** 2) / (R * R), i = py * W + px;
+      if (d >= 1 || a[i] <= 0) continue;
+      const u = clamp((px - bx + 0.5) / g - 0.5, 0, w - 1.001), v = clamp((py - by + 0.5) / g - 0.5, 0, h - 1.001);
+      const o = (v | 0) * w + (u | 0), eu = u - (u | 0), ev = v - (v | 0);
+      const w0 = (1 - eu) * (1 - ev), w1 = eu * (1 - ev), w2 = (1 - eu) * ev, w3 = eu * ev, o2 = o + w;
+      const at = f => f[o] * w0 + f[o + 1] * w1 + f[o2] * w2 + f[o2 + 1] * w3;
+      const m = at(fw);
+      if (m < 0.001) continue;
+      const k = Math.min(1, (1 - d) * 1.6) * SETTINGS.oil, q = i * 3;
+      // Settle towards a slow, broad swell so it still looks poured and catches the light. The swell has a
+      // fixed height, so going over it again never builds it up; thin films and thick slabs only get levelled.
+      const mean = at(fz) / m / tall, pull = 0.2 * smooth(0.2, 0.4, mean) * (1 - smooth(0.8, 1.1, mean));
+      const swell = pull > 0 ? 0.62 + 0.42 * (noise((px * 0.8 + py * 0.6) / S / 26, (py * 0.8 - px * 0.6) / S / 26) - 0.5) : 0;
+      z[i] += ((mean + (swell - mean) * pull) * tall - z[i]) * k;
+      const r0 = at(fr) / m, g0 = at(fg) / m, b0 = at(fb) / m;
+      const c = k * (1 - smooth(300, 1400, at(fs) / m - r0 * r0 - g0 * g0 - b0 * b0));   // how mixed it is here: leave borders alone
+      if (c > 0) { p[q] += (r0 - p[q]) * c; p[q + 1] += (g0 - p[q + 1]) * c; p[q + 2] += (b0 - p[q + 2]) * c; }
+    }
+  }
 }
 
 /* The blender: a soft mop with no paint of its own. Each press does two things.
@@ -799,13 +869,13 @@ function endStroke() {
     if (s.blends && surf === painting && clean9(s) && layer.dry && colourAt(s.mx, s.my, s.half * 0.5)) say('That paint is dry. Only wet paint blends');
     catchUp();
     if (s.kind === 1 || s.kind === 2) flick(s);
-    else if (s.kind !== 4 && !s.scrapes) {
+    else if (s.kind !== 4 && s.kind !== 6 && !s.scrapes) {
       s.end = s.kind === 3 ? 0.65 : 0.35;    // a little ridge where the brush lifts off
       dab(s, s.mx, s.my); dab(s, s.mx, s.my);
     }
   }
   if (s.scrapes) loadScraped(s);
-  else if (surf === palette && brush.scraped === null) takeMix(s);
+  else if (surf === palette && s.kind !== 6 && brush.scraped === null) takeMix(s);
   if (brush.scraped !== null && brush.scraped <= 0) { brush.scraped = brush.streaks = null; brush.loaded = false; refresh(); }
   stroke = null;
   commitStep();
@@ -945,8 +1015,9 @@ function drawBrush() {
   brushArt.style.cssText = `width:${w}px;height:${h}px;left:${-w * TIP[0]}px;top:${-h * TIP[1]}px`;
   drawTool(brushArt.getContext('2d'), tool, onBrush());
 }
+const OIL = [214, 158, 52];
 // The colour on the tool in your hand, or null when it is clean.
-function onBrush() { return brush.paint && (paints() || brush.picked) ? brush.paint.rgb : null; }
+function onBrush() { return brush.tool === 'oil' ? OIL : brush.paint && (paints() || brush.picked) ? brush.paint.rgb : null; }
 function drawTool(c, tool, rgb) {
   if (tool === 'knife') { drawKnife(c, brushImage.naturalWidth * TIP[0], brushImage.naturalHeight * TIP[1], rgb); return; }
   if (tool === 'fan' || tool === 'blender') { drawTuft(c, tool === 'fan', rgb); return; }
@@ -1032,6 +1103,7 @@ function drawShelf() {
     const c = art.getContext('2d');
     c.scale(2, 2);
     if (tool === 'picker') { standDropper(c); continue; }
+    if (tool === 'oil') { standBottle(c); continue; }
     if (tool === 'palette') { standPalette(c); continue; }
     const big = document.createElement('canvas'), iw = big.width = brushImage.naturalWidth, ih = big.height = brushImage.naturalHeight;
     drawTool(big.getContext('2d'), tool, lastColour[tool]);
@@ -1053,6 +1125,23 @@ function standDropper(c) {
   softShadow(c, false);
   c.fillStyle = 'rgba(28,63,174,.8)'; c.fillRect(52, 164, 6, 130);
   c.fillStyle = 'rgba(255,255,255,.65)'; c.fillRect(52.6, 125, 1.6, 160);
+}
+function standBottle(c) {
+  const body = () => { c.beginPath(); c.moveTo(47, 84); c.lineTo(47, 104); c.bezierCurveTo(46, 116, 31, 116, 31, 132); c.lineTo(31, 262); c.lineTo(79, 262); c.lineTo(79, 132); c.bezierCurveTo(79, 116, 64, 116, 63, 104); c.lineTo(63, 84); c.closePath(); };
+  softShadow(c, true);
+  fillBy(c, 31, 79, [[0, '#8a5410'], [.16, '#dc9a2c'], [.5, '#f0b94a'], [.82, '#cf861f'], [1, '#774509']]);
+  body(); c.fill();
+  fillBy(c, 47, 63, [[0, '#a97c4e'], [.4, '#dcb487'], [1, '#94683c']]);
+  c.beginPath(); c.roundRect(47.5, 70, 15, 18, 3); c.fill();
+  softShadow(c, false);
+  c.save(); body(); c.clip();
+  c.fillStyle = 'rgba(255,248,225,.62)'; c.fillRect(31, 84, 48, 30);          // empty glass above the oil
+  c.fillStyle = 'rgba(255,255,255,.5)'; c.fillRect(36, 124, 3.5, 130); c.fillRect(50, 88, 2, 18);
+  c.restore();
+  fillBy(c, 31, 79, [[0, '#d8cbae'], [.3, '#fbf4e2'], [.75, '#f4ead2'], [1, '#c9ba99']]);
+  c.fillRect(31, 134, 48, 34);
+  c.strokeStyle = 'rgba(120,80,30,.55)'; c.lineWidth = 0.8; c.strokeRect(34, 137, 42, 28);
+  c.fillStyle = '#5b3a14'; c.textAlign = 'center'; c.font = '700 8.5px Figtree, sans-serif'; c.fillText('LINSEED', 55, 149.5); c.fillText('OIL', 55, 160.5);
 }
 function standPalette(c) {
   c.save(); c.translate(55, 146); c.rotate(-0.22);
@@ -1184,6 +1273,7 @@ function updateStatus(now) {
   const f = paintLeft();
   let text = 'Pick a paint from the tin';
   if (brush.tool === 'blender') text = brush.picked ? 'Your mix is ready to paint with' : 'Blending wet paint';
+  else if (brush.tool === 'oil') text = 'Smoothing with linseed oil';
   else if (brush.tool === 'picker') text = 'Tap a colour to pick it up';
   else if (brush.tool === 'knife') text = brush.loaded ? 'Spreading ' + brush.paint.name : 'Scraping off wet paint';
   else if (brush.paint) text = f <= 0 ? 'Out of paint. The brush still blends' : (f < 0.25 ? 'Running low on ' : 'Painting with ') + brush.paint.name;
@@ -1253,7 +1343,7 @@ $('wipe').addEventListener('click', wipe);
 $('save').addEventListener('click', save);
 $('down').addEventListener('click', putDown);
 $('size').addEventListener('input', e => setSize(+e.target.value));
-const KEYS = { f: 'flat', r: 'round', g: 'fan', k: 'knife', i: 'picker' };
+const KEYS = { f: 'flat', r: 'round', g: 'fan', k: 'knife', o: 'oil', i: 'picker' };
 addEventListener('keydown', e => {
   const cmd = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (e.key === 'Escape') putDown();

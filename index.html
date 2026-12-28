@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 21c5-9 14-13 24-12-2 9-12 15-24 12z' fill='%231c3fae'/%3E%3C/svg%3E">
 <script>try { if (localStorage.getItem('paint-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (_) {}</script>
-<link rel="stylesheet" href="style.css?v=a76b09e4">
+<link rel="stylesheet" href="style.css?v=333917bf">
 </head>
 <body>
 <canvas id="surface" role="img" aria-label="Painting surface. Pick a paint, then drag to paint."></canvas>
@@ -48,6 +48,7 @@
   <button type="button" data-tool="fan" aria-label="Fan brush: grass, hair and clouds" title="Fan brush: grass, hair and clouds (G)" aria-pressed="false"><i class="art"><canvas data-art="fan"></canvas></i><span>Fan</span></button>
   <button type="button" data-tool="knife" aria-label="Palette knife: scrapes paint off. Pick a colour to spread it. Press again to wipe the knife clean" title="Palette knife: scrapes paint off. Pick a colour to spread it. Press again to wipe the knife clean (K)" aria-pressed="false"><i class="art"><canvas data-art="knife"></canvas></i><span>Knife</span></button>
   <button type="button" data-tool="blender" aria-label="Blender brush: mixes wet paint" title="Blender brush: mixes wet paint (B)" aria-pressed="false"><i class="art"><canvas data-art="blender"></canvas></i><span>Blender</span></button>
+  <button type="button" data-tool="oil" aria-label="Linseed oil: smooths out brush marks" title="Linseed oil: smooths out brush marks (O)" aria-pressed="false"><i class="art"><canvas data-art="oil"></canvas></i><span>Oil</span></button>
   <button type="button" data-tool="picker" aria-label="Eyedropper: pick up a colour from the painting" title="Eyedropper: pick up a colour from the painting (I)" aria-pressed="false"><i class="art"><canvas data-art="picker"></canvas></i><span>Pick</span></button>
   <button type="button" id="showPalette" aria-label="Mixing palette" title="Mixing palette (M)" aria-pressed="false"><i class="art"><canvas data-art="palette"></canvas></i><span>Palette</span></button>
 </div>
@@ -60,6 +61,6 @@
 <div id="ring" aria-hidden="true"></div>
 
 <noscript>This painting app needs JavaScript.</noscript>
-<script src="paint.js?v=a76b09e4"></script>
+<script src="paint.js?v=333917bf"></script>
 </body>
 </html>
