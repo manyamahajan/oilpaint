@@ -609,7 +609,7 @@ function loadScraped(s) {
     for (let d = -3; d <= 3; d++) if (i + d >= 0 && i + d <= N) { const o = (i + d) * 4, f = 4 - Math.abs(d); v += s.got[o + k] * f; w += s.got[o + 3] * f; }
     streaks[i * 3 + k] = v / w;
   }
-  setOwn(mean, 'scraped paint');
+  setOwn(mean, medium === 'pastels' ? 'scraped pastel' : 'scraped paint');
   brush.streaks = streaks; brush.scraped = Math.max(80, far);
 }
 
@@ -961,7 +961,7 @@ function endStroke() {
       dab(s, s.mx, s.my); dab(s, s.mx, s.my);
     }
   }
-  if (s.scrapes) { if (medium === 'oils') loadScraped(s); }
+  if (s.scrapes) loadScraped(s);
   else if (surf === palette && s.kind !== 6 && brush.scraped === null) takeMix(s);
   if (brush.scraped !== null && brush.scraped <= 0) { brush.scraped = brush.streaks = null; brush.loaded = false; refresh(); }
   stroke = null;
@@ -1357,7 +1357,7 @@ function buildTin() {
 let lastTool = 'flat', beforeBlender = 'flat';
 function choose(paint, button) {
   dip(paint);
-  if (brush.tool === 'knife' && medium === 'oils') brush.loaded = true;
+  if (brush.tool === 'knife') brush.loaded = true;
   else if (!lays(brush.tool)) brush.tool = lastTool;
   pressed(button); refresh();
 }
@@ -1411,7 +1411,7 @@ function toggleBlender() {                         // a second press goes back t
 function setOwn(rgb, name) {
   brush.paint = { name, rgb, own: true, hex: '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('') };
   brush.left = SETTINGS.paintLasts; brush.streaks = brush.scraped = null;
-  if (brush.tool === 'knife' && medium === 'oils') brush.loaded = true;
+  if (brush.tool === 'knife') brush.loaded = true;
   pressed(null); refresh();
 }
 const kept = [];
