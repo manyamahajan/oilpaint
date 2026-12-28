@@ -521,6 +521,7 @@ function dab(s, x, y) {
   const stirring = surf === palette, pull = stirring ? 0.5 + 8 * (1 - brush.dose) : 1, top = stirring ? 6 * brush.dose : 1;
   // A loaded knife: the edges wander, and paint squeezed out from under the blade banks up along them.
   const t = s.len / S, slab = knife && !s.scrapes, body = SETTINGS.knifeBody * SETTINGS.thickness;
+  const waxy = slab && medium === 'pastels', lump = s.seed * 3.7;      // with the pastels, the knife spreads soft matt wax
   const edgeL = slab ? 1 - 0.07 * noise(t / 24, s.seed + 5) : 1;
   const edgeR = slab ? 1 - 0.07 * noise(t / 24, s.seed + 15) : 1;
   const bankL = 0.5 + 0.6 * noise(t / 30, s.seed + 25), bankR = 0.5 + 0.6 * noise(t / 30, s.seed + 35);
@@ -546,6 +547,11 @@ function dab(s, x, y) {
       const u = Math.abs(dx * c + dy * n + (rag[j] * (1 - e) + rag[j + 1] * e) * ragged + arc * v * v) / T;
       if (u >= 1) continue;
       let av = v < 0 ? -v : v, side, foot;
+      let broad = 0, fray = 0;
+      if (waxy) {
+        broad = noise(px / S / 7 + lump, py / S / 7); fray = noise(px / S / 2.6 + 9, py / S / 2.6 + lump);
+        av = Math.max(0, av + (fray - 0.35) * Math.min(0.4, 5 * S / R));                       // torn edges
+      }
       if (slab) { av /= v < 0 ? edgeL : edgeR; if (av >= 1) continue; }
       if (round) {
         const d = Math.sqrt(v * v + u * u);
@@ -559,7 +565,7 @@ function dab(s, x, y) {
         side *= t; foot *= t;
       } else if (knife) {
         if (s.scrapes) { scrape(s, py * W + px, av, foot, hair, j); continue; }
-        hair = 0.55 + (hair - 0.5) * 0.18;                                // a blade leaves only faint grooves
+        hair = 0.55 + (hair - 0.5) * (waxy ? 0.6 : 0.18);                                // a blade leaves only faint grooves
       } else if (round) hair = 0.35 + hair * 0.4 + (1 - v * v) * 0.18;    // a rounded bead of paint
       const grain = grainy ? noise(px / S / 1.7, py / S / 1.7) : 0.5;     // dry-brush grain
       const i = py * W + px, had = a[i];
@@ -571,14 +577,16 @@ function dab(s, x, y) {
       if (wet > 0) {
         const r = (av - 0.9) / 0.075, rim = round || fan || slab ? 0 : Math.exp(-r * r);   // slightly raised edges
         const r2 = (1 - bankWide - av) / bankWide;
-        const h = slab ? body * (0.62 + 0.34 * (1 - av * av) + 0.85 * (noise((px * 0.8 + py * 0.6) / S / 30, (py * 0.8 - px * 0.6) / S / 30) - 0.5) + 0.8 * (hair - 0.55) + chatter   // smooth, buttery body
+        const h = waxy ? SETTINGS.waxBody * body * (0.22 + 0.85 * broad * broad + 0.75 * hair + (0.12 + 0.2 * SETTINGS.pastelGrain) * (fray - 0.3) + 0.24 * SETTINGS.pastelGrain * noise(px / S / 0.8, py / S / 0.8)
+          + Math.exp(-r2 * r2) * (v < 0 ? bankL : bankR) * (0.5 + fray) * 0.8 + blob * (0.5 + broad)) + Math.min(1.2, z[i]) * 0.2
+          : slab ? body * (0.62 + 0.34 * (1 - av * av) + 0.85 * (noise((px * 0.8 + py * 0.6) / S / 30, (py * 0.8 - px * 0.6) / S / 30) - 0.5) + 0.8 * (hair - 0.55) + chatter   // smooth, buttery body
           + Math.exp(-r2 * r2) * (v < 0 ? bankL : bankR) * 0.9 + blob * (0.6 + 0.5 * hairs[j])) + Math.min(1.2, z[i]) * 0.25
           : thick * (0.12 + full * (1.05 * hair + rim * 0.4 * (0.3 + hair)) + blob * (0.4 + hair)) + Math.min(0.5, z[i]) * 0.22;
         z[i] += (h - z[i]) * wet * lay;
         // cover never passes the brush's own soft edge, so the sides stay smooth
         const more = had + (1 - had) * wet;
         a[i] = Math.max(had, Math.min(more, side));
-        if (matt[i]) matt[i] *= 1 - wet;
+        if (waxy) matt[i] += (255 - matt[i]) * wet; else if (matt[i]) matt[i] *= 1 - wet;
       } else z[i] *= 1 - smear * 0.03;                                    // smudging softens the ridges
       // New paint mixes with what is under it instead of covering it, and the brush
       // picks up some of that colour and carries it along. Bare white never mixes in.
