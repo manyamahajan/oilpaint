@@ -19,6 +19,7 @@ const SETTINGS = {
   shadow: 0.42,        // strength of the shadow that thick paint casts on the white
   oil: 0.6,              // how quickly linseed oil smooths out brush marks: 0.3 = gentle, 1 = at once
   pastelBody: 1,         // how much pastel goes down in one pass: 0.5 = light and grainy, 2 = heavy and solid
+  pastelGrain: 0.2,      // 0 = creamy smooth, 0.2 = a little tooth, 1 = rough and sandy
   waxBody: 1,            // how thick the pastel builds up: 0.5 = thin, 1 = waxy, 2 = like candle wax
   spacing: 0.8,        // the brush is pressed down once per this many px
   maxPixelRatio: 2,    // sharpness limit, to keep large screens fast
@@ -612,8 +613,8 @@ function loadScraped(s) {
   brush.streaks = streaks; brush.scraped = Math.max(80, far);
 }
 
-/* Oil pastel: thick, soft, matt wax. It goes on dense and sandy, with torn edges and patches where it
-   skips and shows what is underneath. The stick shoves wax up into lips along its sides and at the end
+/* Oil pastel: thick, soft, matt wax. It goes on dense and creamy, with torn edges and a few places where
+   it skips and shows the colour underneath. The stick shoves wax up into lips along its sides and at the end
    of a stroke, and drags streaks of the colour below along with it. */
 const waxDepth = s => s.kind === 7 ? s.half : Math.max(3 * S, s.half * 0.15);   // half the length of the mark along the stroke
 let sideDir = 0;                       // which way the stick on its side was last pulled
@@ -633,7 +634,7 @@ function waxDab(s, x, y) {
   // measured by distance, so speed, brush size and pauses do not change how much wax goes down
   const rate = 3.6 * SETTINGS.pastelBody * s.gap / (2 * T) * s.moved + (s.pressed ? 0 : 1.6), need = (side ? 0.43 : 0.38) - 0.4 * (hard - 1);
   s.pressed = true;                                          // the first touch is a firm press, so a stroke starts solid
-  const body = SETTINGS.waxBody * SETTINGS.thickness, drag = 0.03 * Math.min(3, Math.pow(34 / s.half, 2)) * SETTINGS.pickUp, t = s.len / S;
+  const grain = SETTINGS.pastelGrain, body = SETTINGS.waxBody * SETTINGS.thickness, drag = 0.03 * Math.min(3, Math.pow(34 / s.half, 2)) * SETTINGS.pickUp, t = s.len / S;
   // the lips: they come and go along the stroke, differently on each side
   const lipL = smooth(0.42, 0.75, noise(t / 16, s.seed + 5)), lipR = smooth(0.42, 0.75, noise(t / 16, s.seed + 35));
   const lipAt = 1 - Math.min(0.3, 3.2 * S / R), lipWide = Math.min(0.2, 2.4 * S / R) ** 2;
@@ -654,7 +655,7 @@ function waxDab(s, x, y) {
       const f = Math.min(N - 0.001, (v + 1) * 0.5 * N), j = f | 0, i = py * W + px, q = i * 3, o = j * 3, had = a[i];
       const hair = hairs[j] * (1 - f + j) + hairs[j + 1] * (f - j), sand = noise(X / 0.8, Y / 0.8);
       const tooth = 0.6 * sand + 0.4 * (1 - weave[py % weaveSize * weaveSize + px % weaveSize]);
-      const grip = 0.40 * broad + 0.28 * hair + 0.32 * tooth + (had > 0.5 ? -0.01 : 0.075);         // it slips a little on wax that is already there
+      const grip = 0.40 * broad + 0.28 * hair + 0.32 * tooth + (had > 0.94 ? 0.13 : 0.30) - 0.23 * grain;         // it slips a little on wax that is already there
       const touch = clamp((grip - need) * 9, 0, 1) * Math.min(1, (1 - d) * R / S * 0.6);
       if (touch <= 0) continue;
       const put = 1 - Math.exp(-rate * touch), cover = had + (1 - had) * put;
@@ -674,7 +675,7 @@ function waxDab(s, x, y) {
       matt[i] += (255 - matt[i]) * put;
       const lip = Math.exp(-((av - lipAt) ** 2) / lipWide) * (v < 0 ? lipL : lipR) * (0.5 + fray);
       const pile = s.end ? s.end * smooth(0.1, 0.75, u * ahead) * (0.5 + 2 * broad) : 0;       // shoved up where the stroke stops
-      const full = body * (0.24 + 0.75 * broad * broad + 0.55 * hair + 0.30 * (fray - 0.3) + 0.24 * sand + 0.12 * tooth + 0.95 * lip + pile);
+      const full = body * (0.24 + 0.75 * broad * broad + 0.50 * hair + (0.10 + 0.2 * grain) * (fray - 0.3) + grain * (0.24 * sand + 0.12 * tooth) + 0.95 * lip + pile);
       if (full > z[i]) z[i] += (full - z[i]) * put * 0.7;        // each pass adds to the last, up to a point
       else z[i] += (Math.max(full, z[i] * 0.88) - z[i]) * put * 0.4;
     }
@@ -827,7 +828,7 @@ function blendDab(s, x, y) {
       p[q] = MIX[0] + dither; p[q + 1] = MIX[1] + dither; p[q + 2] = MIX[2] + dither;
       a[i] = cover;
       // level the ridges, but leave faint soft bristle marks
-      const level = wax ? sz * 0.25 * (0.52 + 0.95 * hair) + 0.26 * SETTINGS.waxBody * cover * (noise(px / S / 0.8, py / S / 0.8) - 0.35) : sz * 0.25 * (0.70 + 0.58 * hair);
+      const level = wax ? sz * 0.25 * (0.52 + 0.95 * hair) + 0.26 * SETTINGS.pastelGrain * SETTINGS.waxBody * cover * (noise(px / S / 0.8, py / S / 0.8) - 0.35) : sz * 0.25 * (0.70 + 0.58 * hair);
       z[i] += (level - z[i]) * soft * power * (fresh ? 1 : wax ? 0.28 : 0.8);
       if (wax) matt[i] += (255 - matt[i]) * soft * 0.3;
       if (film > had) z[i] = Math.max(z[i], (high[j] * (1 - e) + high[j1] * e) * 0.35 * film);
