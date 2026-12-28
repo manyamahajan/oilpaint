@@ -20,6 +20,7 @@ const SETTINGS = {
   oil: 0.6,              // how quickly linseed oil smooths out brush marks: 0.3 = gentle, 1 = at once
   pastelBody: 1,         // how much pastel goes down in one pass: 0.5 = light and grainy, 2 = heavy and solid
   pastelGrain: 0.2,      // 0 = creamy smooth, 0.2 = a little tooth, 1 = rough and sandy
+  pastelSoftness: 0.75,  // how soft the light on the pastel is: 0 = crisp, like the oil paint, 1 = very soft
   waxBody: 1,            // how thick the pastel builds up: 0.5 = thin, 1 = waxy, 2 = like candle wax
   spacing: 0.8,        // the brush is pressed down once per this many px
   maxPixelRatio: 2,    // sharpness limit, to keep large screens fast
@@ -176,7 +177,8 @@ function sizeSurface(w, h) {
 function markDirty(x0, y0, x1, y1) {
   // Shadows fall down and to the right, so reach further that way.
   const reach = Math.ceil(7 * S);
-  x0 = Math.max(0, (x0 - 2) / DIRTY | 0); y0 = Math.max(0, (y0 - 2) / DIRTY | 0);
+  const back = Math.ceil(2.2 * S) + 2;               // and the soft light on pastel looks this far around
+  x0 = Math.max(0, (x0 - back) / DIRTY | 0); y0 = Math.max(0, (y0 - back) / DIRTY | 0);
   x1 = Math.min(dw - 1, (x1 + reach) / DIRTY | 0); y1 = Math.min(dh - 1, (y1 + reach) / DIRTY | 0);
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) dirty[y * dw + x] = 1;
   anyDirty = true;
@@ -216,7 +218,8 @@ function shade(L, x0, y0, w, h, out, stride) {
   const s3 = Math.round(3.3 * S), t3 = Math.round(4.5 * S), s4 = Math.round(4.1 * S), t4 = Math.round(5.6 * S);   // only thick slabs reach this far
 
   // Gather the height of wet and dry paint together, with a margin for the taps.
-  const pad = t4 + 1, sw = w + pad + 1, shh = h + pad + 1;
+  const near = Math.max(1, Math.round(S)), far = Math.round(2.2 * S);            // how far around the soft light looks
+  const pad = t4 + 1, sw = w + pad + far + 1, shh = h + pad + far + 1;
   if (relief.length < sw * shh) { relief = new Float32Array(sw * shh); wetRelief = new Float32Array(sw * shh); coverage = new Float32Array(sw * shh); }
   const F = relief, V = wetRelief, C = coverage;
   for (let y = 0, o = 0; y < shh; y++) {
@@ -229,6 +232,7 @@ function shade(L, x0, y0, w, h, out, stride) {
   }
   const woven = L === painting.layer || (surf === painting && L === layer) ? SETTINGS.canvasTexture * (ground === THEMES.light ? -17 : 13) : 0;
   if (woven && !weave) makeWeave();
+  const nr = near * sw, fr = far * sw, SOFT = SETTINGS.pastelSoftness;
   const o0 = t0 * sw + s0, o1 = t1 * sw + s1, o2 = t2 * sw + s2, o3 = t3 * sw + s3, o4 = t4 * sw + s4;
   for (let y = 0; y < h; y++) {
     let o = y * stride * 4, f = (y + pad) * sw + pad, i = (y0 + y) * W + x0;
@@ -240,7 +244,19 @@ function shade(L, x0, y0, w, h, out, stride) {
       const gr = g0 + th, gg = g1 + th, gb = g2 + th * 1.1;
       let R = gr + (hr - gr) * sh, G = gg + (hg - gg) * sh, B = gb + (hb - gb) * sh;
       if (cover >= 0.004) {
-        const nx = (F[f - 1] - F[f + 1]) * k, ny = (F[f - sw] - F[f + sw]) * k;
+        let nx = (F[f - 1] - F[f + 1]) * k, ny = (F[f - sw] - F[f + sw]) * k;
+        // Pastel is lit by its broad shape, not by every speck, and its shaded sides stay light and clean.
+        const wax = SOFT * ((wet > 0 ? m[i] * wet : 0) + (dry && dry.a[i] ? dry.m[i] * dry.a[i] / 255 * (1 - wet) : 0)) / (255 * cover);
+        if (wax > 0.01) {
+          const a1 = F[f - near - nr], b1 = F[f + near - nr], c1 = F[f - near + nr], d1 = F[f + near + nr];
+          const a2 = F[f - far - nr], b2 = F[f + far - nr], c2 = F[f - far + nr], d2 = F[f + far + nr];
+          const a3 = F[f - near - fr], b3 = F[f + near - fr], c3 = F[f - near + fr], d3 = F[f + near + fr];
+          const span = k / (2 * near + 2 * far + 2 * far);
+          let sx = (a1 + c1 - b1 - d1 + a2 + c2 - b2 - d2 + F[f - far] - F[f + far]) * span;
+          let sy = (a1 + b1 - c1 - d1 + a3 + b3 - c3 - d3 + F[f - fr] - F[f + fr]) * span;
+          const ease = 1 / Math.sqrt(1 + (sx * sx + sy * sy) * 1.4);
+          nx += (sx * ease - nx) * wax; ny += (sy * ease - ny) * wax;
+        }
         const l = 1 / Math.sqrt(nx * nx + ny * ny + 1);
         const lit = (-0.48 * nx - 0.56 * ny + 0.675) * l, glint = (-0.262 * nx - 0.306 * ny + 0.915) * l, q = i * 3;
         let r = wet > 0 ? p[q] : 0, g = wet > 0 ? p[q + 1] : 0, b = wet > 0 ? p[q + 2] : 0, gloss = wet > 0 ? 1 - m[i] * 0.0035 : 1;       // wax is matt
@@ -252,7 +268,7 @@ function shade(L, x0, y0, w, h, out, stride) {
         }
         const gl = glint > 0.95 ? Math.pow(glint, 34) : 0;
         const shine = gl > 0.2 ? (gl - 0.2) * SETTINGS.shine * gloss * 150 * Math.min(1, F[f] * 1.6) : 0;
-        const e = 0.42 + 0.86 * (lit > 0 ? lit : 0);
+        const e = 0.42 + 0.2 * wax + (0.86 - 0.296 * wax) * (lit > 0 ? lit : 0);
         R += (r * e + shine - R) * cover; G += (g * e + shine - G) * cover; B += (b * e + shine - B) * cover;
       }
       out[o] = R; out[o + 1] = G; out[o + 2] = B; out[o + 3] = 255;
@@ -637,6 +653,7 @@ function waxDab(s, x, y) {
   const grain = SETTINGS.pastelGrain, body = SETTINGS.waxBody * SETTINGS.thickness, drag = 0.03 * Math.min(3, Math.pow(34 / s.half, 2)) * SETTINGS.pickUp, t = s.len / S;
   // the lips: they come and go along the stroke, differently on each side
   const lipL = smooth(0.42, 0.75, noise(t / 16, s.seed + 5)), lipR = smooth(0.42, 0.75, noise(t / 16, s.seed + 35));
+  const rough = s.end || s.len < 2 * T ? 1.3 : 0.35;         // ragged where the stroke starts and stops, solid in between
   const lipAt = 1 - Math.min(0.3, 3.2 * S / R), lipWide = Math.min(0.2, 2.4 * S / R) ** 2;
   const ahead = (s.x1 ?? 0) * c + (s.y1 ?? 0) * n < 0 ? -1 : 1, patch = s.seed * 3.7;
   for (let py = y0; py <= y1; py++) {
@@ -650,13 +667,13 @@ function waxDab(s, x, y) {
       if (v <= -1 || v >= 1) continue;
       const X = px / S, Y = py / S, broad = noise(X / 5 + patch, Y / 5), fray = noise(X / 2.4 + 9, Y / 2.4 + patch);
       const av = v < 0 ? -v : v, torn = (fray - 0.35) * Math.min(0.6, 5 * S / R);
-      const d = side ? Math.max(v * v + torn, u * u + (fray - 0.35) * 1.3) : v * v + u * u + torn;   // torn edges
+      const d = side ? Math.max(v * v + torn, u * u + (fray - 0.35) * rough) : v * v + u * u + torn;   // torn edges
       if (d >= 1) continue;
       const f = Math.min(N - 0.001, (v + 1) * 0.5 * N), j = f | 0, i = py * W + px, q = i * 3, o = j * 3, had = a[i];
       const hair = hairs[j] * (1 - f + j) + hairs[j + 1] * (f - j), sand = noise(X / 0.8, Y / 0.8);
       const tooth = 0.6 * sand + 0.4 * (1 - weave[py % weaveSize * weaveSize + px % weaveSize]);
-      const grip = 0.40 * broad + 0.28 * hair + 0.32 * tooth + (had > 0.94 ? 0.13 : 0.30) - 0.23 * grain;         // it slips a little on wax that is already there
-      const touch = clamp((grip - need) * 9, 0, 1) * Math.min(1, (1 - d) * R / S * 0.6);
+      const grip = 0.40 * broad + 0.28 * hair + 0.16 + (0.08 + 0.24 * grain) * (tooth - 0.5) + (had > 0.97 ? 0.15 : 0.46) - 0.23 * grain;         // it slips a little on wax that is already there
+      const touch = clamp((grip - need) * (5 + 4 * grain), 0, 1) * Math.min(1, (1 - d) * R / S * 0.6);
       if (touch <= 0) continue;
       const put = 1 - Math.exp(-rate * touch), cover = had + (1 - had) * put;
       if (cover < 0.004) continue;
