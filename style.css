@@ -69,7 +69,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 }
 .toolbar { display: flex; align-items: center; gap: 10px; touch-action: manipulation; }
 .toolbar > * { height: 50px; border-radius: 25px; background: var(--panel); box-shadow: var(--lift); pointer-events: auto; }
-.painting .toolbar > *, .painting .tin, .painting .tools button, .painting .palette header, .painting .mixes { pointer-events: none; }
+.painting .toolbar > *, .painting .tin, .painting .tools button, .painting .medium button, .painting .palette header, .painting .mixes { pointer-events: none; }
 
 .readout { position: relative; display: flex; align-items: center; gap: 11px; padding: 0 20px 0 13px; min-width: 0; }
 .readout::before { content: ""; flex: none; width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 32% 28%, rgba(255,255,255,.5), transparent 45%) var(--now, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 22%, transparent); }
@@ -98,6 +98,21 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 #save:hover { filter: brightness(1.15); }
 .sun, [data-theme="dark"] .moon { display: none; }
 [data-theme="dark"] .sun { display: block; }
+
+/* ---------- oil paints or oil pastels, on the left ---------- */
+.medium {
+  position: fixed; z-index: 2; display: flex; flex-direction: column; gap: 4px; padding: 5px; border-radius: 22px;
+  left: calc(var(--edge) + env(safe-area-inset-left)); top: calc(var(--edge) + 64px + env(safe-area-inset-top));
+  background: var(--panel); box-shadow: var(--lift); touch-action: manipulation;
+}
+.medium button { display: flex; align-items: center; gap: 9px; height: 42px; padding: 0 15px 0 11px; border-radius: 17px; font-weight: 600; color: var(--quiet); white-space: nowrap; }
+.medium button:hover { background: var(--hover); }
+.medium button[aria-pressed="true"] { background: var(--strong); color: var(--on-strong); }
+.medium svg { flex: none; width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.medium .fill { fill: currentColor; }
+[data-only="pastels"], [data-medium="pastels"] [data-only="oils"] { display: none !important; }
+[data-medium="pastels"] [data-only="pastels"] { display: flex !important; }
+[data-medium="pastels"] .tools { max-width: 400px; }
 
 /* ---------- the desk: palette and shelf, beside the tin ---------- */
 .desk {
@@ -138,7 +153,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   background: var(--wood); box-shadow: var(--wood-lift); touch-action: manipulation;
 }
 .pans { display: grid; grid-template: repeat(2, minmax(0, 1fr)) / repeat(7, minmax(0, 1fr)); gap: 8px; height: 100%; }
-.pans button { position: relative; border-radius: 9px; background: url(assets/paints.webp) 0 0 / 1200% 100% no-repeat; box-shadow: 0 1px 0 rgba(255,240,215,.55); transition: transform .15s; }
+.pans button { position: relative; border-radius: 9px; background: url(assets/paints.webp) var(--at, 0) 0 / 1200% 100% no-repeat; box-shadow: 0 1px 0 rgba(255,240,215,.55); transition: transform .15s; }
 .pans button.white { grid-row: span 2; background: url(assets/white.webp) center / 100% 100% no-repeat; }
 /* the lip of each well, cut into the wood */
 .pans button::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(50,28,8,.45), inset 0 4px 6px rgba(40,20,4,.5), inset 0 -1px 2px rgba(255,255,255,.25); }
@@ -146,6 +161,17 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .pans button[aria-pressed="true"]::after { box-shadow: inset 0 3px 5px rgba(40,20,4,.4), 0 0 0 3px var(--chip), 0 2px 6px 3px rgba(50,28,8,.45); }
 [data-theme="dark"] .pans button { box-shadow: 0 1px 0 rgba(255,235,205,.16); }
 .pans button:focus-visible { outline: 3px solid #4a7dff; outline-offset: 4px; z-index: 1; }
+
+/* the same box holding pastels: a stick in a paper sleeve in each groove */
+[data-medium="pastels"] .pans button, [data-medium="pastels"] .pans button.white { background: rgba(58,32,10,.34); }
+[data-medium="pastels"] .pans button::before {
+  content: ""; position: absolute; inset: 7% 19%; border-radius: 38% 38% 4px 4px / 16% 16% 4px 4px;
+  background: linear-gradient(90deg, rgba(0,0,0,.24), rgba(255,255,255,.12) 18%, rgba(255,255,255,.42) 32%, transparent 48%, rgba(0,0,0,.1) 76%, rgba(0,0,0,.36)),
+    linear-gradient(180deg, var(--c) 40%, rgba(40,24,8,.45) 40% 42%, #f6efe1 42% 52%, var(--c) 52% 60%, #f6efe1 60%);
+  box-shadow: 2px 3px 5px rgba(30,15,2,.5); transition: transform .15s;
+}
+[data-medium="pastels"] .pans button.white::before { inset: 4% 19%; border-radius: 38% 38% 4px 4px / 8% 8% 4px 4px; }
+[data-medium="pastels"] .pans button:hover::before, [data-medium="pastels"] .pans button[aria-pressed="true"]::before { transform: translateY(-4%); }
 
 /* ---------- iPads and small laptops: the palette stands above the shelf ---------- */
 @media (max-width: 1240px) {
@@ -166,6 +192,10 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 @media (max-width: 760px), (max-height: 700px) and (max-width: 1240px), (max-height: 600px) {
   :root { --plank: 28px; --stand: 62px; }
   .tools { padding: 0 3px; }
+  .medium { flex-direction: row; top: calc(var(--edge) + 58px + env(safe-area-inset-top)); padding: 4px; border-radius: 20px; }
+  .medium button { height: 34px; padding: 0 12px 0 8px; gap: 6px; border-radius: 16px; font-size: 13px; }
+  .medium svg { width: 20px; height: 20px; }
+  [data-medium="pastels"] .tools { max-width: 330px; }
   .tools::before { border-radius: 6px; }
   .tools span { margin-bottom: 3px; height: 22px; line-height: 22px; font-size: 11px; letter-spacing: -.01em; padding: 0 3px; }
   .art canvas { width: 66px; height: 156px; left: 22px; transform: translateY(20px); }
@@ -178,6 +208,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 @media (max-width: 760px) {
   :root { --edge: 8px; --tin: min(420px, 100vw - 16px); --tin-h: 126px; }
   .toolbar { flex-wrap: wrap; gap: 6px; }
+  .medium { top: calc(var(--edge) + 98px + env(safe-area-inset-top)); }
   .toolbar > * { height: 42px; border-radius: 21px; }
   .readout { flex: 1 1 0; padding: 0 12px 0 9px; gap: 9px; }
   .readout::before { width: 24px; height: 24px; }
@@ -205,6 +236,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   .tin { padding: 9px; border-radius: 16px; }
   .pans { gap: 6px; }
   .toolbar { flex-wrap: nowrap; }
+  .medium { top: calc(var(--edge) + 50px + env(safe-area-inset-top)); }
   .toolbar > * { height: 42px; border-radius: 21px; }
   .buttons { width: auto; padding: 3px; }
   .buttons button { height: 36px; min-width: 36px; padding: 0 8px; }

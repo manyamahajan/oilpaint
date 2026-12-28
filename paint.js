@@ -18,6 +18,7 @@ const SETTINGS = {
   knifeBody: 1.35,       // how thick the palette knife lays paint on (1 = like a brush)
   shadow: 0.42,        // strength of the shadow that thick paint casts on the white
   oil: 0.6,              // how quickly linseed oil smooths out brush marks: 0.3 = gentle, 1 = at once
+  pastelBody: 1,         // how much pastel goes down in one pass: 0.5 = light and grainy, 2 = heavy and solid
   spacing: 0.8,        // the brush is pressed down once per this many px
   maxPixelRatio: 2,    // sharpness limit, to keep large screens fast
   undoSteps: 40,       // most undo steps kept
@@ -36,13 +37,15 @@ const PAINTS = [
 
 // The tools. `scale` is how wide each one is next to the size on the slider.
 const TOOLS = {
-  flat:    { kind: 0, scale: 1 },
-  round:   { kind: 1, scale: 0.4 },    // lines and details
-  fan:     { kind: 2, scale: 1.7 },    // grass, hair, clouds
+  flat:    { kind: 0, scale: 1, only: 'oils' },
+  round:   { kind: 1, scale: 0.4, only: 'oils' },    // lines and details
+  fan:     { kind: 2, scale: 1.7, only: 'oils' },    // grass, hair, clouds
   knife:   { kind: 3, scale: 1.4 },    // clean: scrapes wet paint off. Loaded: spreads flat slabs
   blender: { kind: 4, scale: 1.3 },      // no paint of its own, it only moves what is there
-  oil:     { kind: 6, scale: 1.3 },    // linseed oil: levels brush marks, leaves the colours where they are
-  picker:  { kind: 5, scale: 1 }       // takes a colour from the painting
+  oil:     { kind: 6, scale: 1.3, only: 'oils' },    // linseed oil: levels brush marks, leaves the colours where they are
+  picker:  { kind: 5, scale: 1 },      // takes a colour from the painting
+  stick:   { kind: 7, scale: 0.6, only: 'pastels' },   // the tip of an oil pastel
+  side:    { kind: 8, scale: 1.9, only: 'pastels' }    // the same stick laid on its side
 };
 
 /* ---------- small helpers ---------- */
@@ -406,8 +409,10 @@ const brush = { paint: null, tool: 'flat', loaded: false, left: 0, size: SETTING
   scraped: null,          // how far the paint scraped up by the knife still goes, in px
   picked: false };        // the blender has taken up a mix from the palette
 //   // loaded: paint on the knife
-const paints = () => !!brush.paint && (TOOLS[brush.tool].kind < 3 || (brush.tool === 'knife' && brush.loaded));
-const holding = () => !!brush.paint || TOOLS[brush.tool].kind > 2;
+const lays = tool => TOOLS[tool].kind < 3 || TOOLS[tool].kind > 6;      // puts down colour of its own
+let medium = 'oils';     // or 'pastels'
+const paints = () => !!brush.paint && (lays(brush.tool) || (brush.tool === 'knife' && brush.loaded));
+const holding = () => !!brush.paint || !lays(brush.tool);
 const canWork = () => paints() || brush.tool === 'knife' || brush.tool === 'blender' || brush.tool === 'oil';
 function phoneFactor() { return Math.min(innerWidth, innerHeight) < 600 ? SETTINGS.phoneScale : 1; }
 function brushWidth() { return brush.size * phoneFactor() * TOOLS[brush.tool].scale; }
@@ -444,6 +449,7 @@ function newStroke(x, y, press) {      // x and y are in surface pixels from her
   s.base = s.col.slice();
   if (s.blends) s.gap = Math.max(S, s.half * 0.17);      // a soft brush needs fewer presses
   if (kind === 6) s.gap = Math.max(S, s.half * 0.28);
+  if (kind > 6) s.gap = Math.max(S, waxDepth(s) * (kind === 7 ? 0.16 : 0.4));
   if (kind === 2) s.gap = SETTINGS.spacing * S * Math.max(0.8, width / 60);
   if (kind === 3) s.gap = SETTINGS.spacing * S * Math.max(0.9, width / 42);
   return s;
@@ -476,6 +482,7 @@ function bristles(s) {
 function dab(s, x, y) {
   if (s.blends) { blendDab(s, x, y); return; }
   if (s.kind === 6) { oilDab(s, x, y); return; }
+  if (s.kind > 6) { waxDab(s, x, y); return; }
   bristles(s);
   const { w: W, h: H, z, a, p } = layer, { rag, hair: hairs, col, base, kind, tine } = s;
   const round = kind === 1, fan = kind === 2, knife = kind === 3;
@@ -600,6 +607,58 @@ function loadScraped(s) {
   }
   setOwn(mean, 'scraped paint');
   brush.streaks = streaks; brush.scraped = Math.max(80, far);
+}
+
+/* Oil pastel: soft wax that rubs off on the high threads of the canvas and skips the hollows.
+   One pass leaves the weave showing through; going over it again fills it in. It lies on top
+   of what is there rather than mixing with it; the paper stump does the blending. */
+const waxDepth = s => s.kind === 7 ? s.half : Math.max(3 * S, s.half * 0.15);   // half the length of the mark along the stroke
+let sideDir = 0;                       // which way the stick on its side was last pulled
+function waxDab(s, x, y) {
+  bristles(s);
+  if (!weave) makeWeave();
+  const { w: W, h: H, z, a, p } = layer, { hair: hairs, col } = s, side = s.kind === 8;
+  const hard = clamp(s.press, 0.6, 1.15), R = Math.max(1.3 * S, s.half * (side ? 1 : 0.7 + 0.3 * hard)), T = side ? waxDepth(s) : R;
+  const c = Math.cos(s.dir), n = Math.sin(s.dir);
+  if (side) sideDir = s.dir;
+  const ex = Math.abs(n) * R + Math.abs(c) * T, ey = Math.abs(c) * R + Math.abs(n) * T;
+  const x0 = Math.max(0, Math.floor(x - ex)), x1 = Math.min(W - 1, Math.ceil(x + ex));
+  const y0 = Math.max(0, Math.floor(y - ey)), y1 = Math.min(H - 1, Math.ceil(y + ey));
+  if (x0 > x1 || y0 > y1) return;
+  remember(x0, y0, x1, y1);
+  markDirty(x0, y0, x1, y1);
+  // measured by distance, so speed, brush size and pauses do not change how much wax goes down
+  const rate = 3.4 * SETTINGS.pastelBody * s.gap / (2 * T) * s.moved, need = (side ? 0.45 : 0.38) - 0.45 * (hard - 1);
+  for (let py = y0; py <= y1; py++) {
+    const dy = py - y;
+    let from = x0 - x, to = x1 - x;
+    if (Math.abs(n) > 1e-3) { const m = dy * c / n, e = R / Math.abs(n); from = Math.max(from, m - e); to = Math.min(to, m + e); }
+    if (Math.abs(c) > 1e-3) { const m = -dy * n / c, e = T / Math.abs(c); from = Math.max(from, m - e); to = Math.min(to, m + e); }
+    const xb = Math.min(x1, Math.floor(x + to));
+    for (let px = Math.max(x0, Math.ceil(x + from)); px <= xb; px++) {
+      const dx = px - x, v = (dy * c - dx * n) / R, u = (dx * c + dy * n) / T;
+      if (v <= -1 || v >= 1) continue;
+      const d = side ? v * v : v * v + u * u;
+      if (d >= 1) continue;
+      const f = (v + 1) * 0.5 * N, j = f | 0, i = py * W + px, q = i * 3, had = a[i];
+      const fine = noise(px / S / 0.85, py / S / 0.85);
+      const tooth = 0.50 * fine + 0.18 * noise(px / S / 2 + 70, py / S / 2) + 0.32 * (1 - weave[py % weaveSize * weaveSize + px % weaveSize]);
+      const e2 = d * d, touch = clamp((tooth + 0.5 * (hairs[j] - 0.5) - need - 0.16 * e2 * e2) * 6, 0.014 * (1 - e2), 1);
+      const put = 1 - Math.exp(-rate * touch);
+      const cover = had + (1 - had) * put, o = j * 3;
+      if (cover < 0.004) continue;
+      if (had < 0.02) { p[q] = col[o]; p[q + 1] = col[o + 1]; p[q + 2] = col[o + 2]; }
+      else {
+        mix3(Math.max(3, p[q]), Math.max(3, p[q + 1]), Math.max(3, p[q + 2]), col[o], col[o + 1], col[o + 2], Math.min(1, put / cover));
+        const dither = fine - 0.5;
+        p[q] = MIX[0] + dither; p[q + 1] = MIX[1] + dither; p[q + 2] = MIX[2] + dither;
+      }
+      a[i] = cover;
+      const high = SETTINGS.thickness * (0.06 + 0.30 * tooth + (fine > 0.8 ? (fine - 0.8) * 1.1 : 0));   // waxy, with a few crumbs
+      if (high > z[i]) z[i] += (high - z[i]) * put;
+      else z[i] += (Math.max(high, z[i] * 0.94) - z[i]) * put;
+    }
+  }
 }
 
 /* Linseed oil: the paint flows level, so grooves and ridges sink into one smooth, still thick
@@ -854,7 +913,11 @@ function catchUp() {                   // pointer has paused: bring the paint ri
 const clean9 = s => s.clean.every(v => v);          // the blender never touched wet paint
 function endStroke() {
   const s = stroke;
-  if (!s.begun) {                      // a click: a small dab
+  if (!s.begun && s.kind > 6) {        // a click with a pastel: one firm press
+    s.dir = s.kind === 8 ? sideDir : 0;
+    s.moved = 1.2 * waxDepth(s) / s.gap;
+    dab(s, s.raw.x, s.raw.y);
+  } else if (!s.begun) {               // a click: a small dab
     s.dir = s.kind === 2 ? -1.35 : 0.6;
     if (s.kind === 1) dab(s, s.raw.x, s.raw.y), dab(s, s.raw.x, s.raw.y), dab(s, s.raw.x, s.raw.y);
     else {
@@ -869,12 +932,12 @@ function endStroke() {
     if (s.blends && surf === painting && clean9(s) && layer.dry && colourAt(s.mx, s.my, s.half * 0.5)) say('That paint is dry. Only wet paint blends');
     catchUp();
     if (s.kind === 1 || s.kind === 2) flick(s);
-    else if (s.kind !== 4 && s.kind !== 6 && !s.scrapes) {
+    else if (s.kind < 4 && !s.scrapes) {
       s.end = s.kind === 3 ? 0.65 : 0.35;    // a little ridge where the brush lifts off
       dab(s, s.mx, s.my); dab(s, s.mx, s.my);
     }
   }
-  if (s.scrapes) loadScraped(s);
+  if (s.scrapes) { if (medium === 'oils') loadScraped(s); }
   else if (surf === palette && s.kind !== 6 && brush.scraped === null) takeMix(s);
   if (brush.scraped !== null && brush.scraped <= 0) { brush.scraped = brush.streaks = null; brush.loaded = false; refresh(); }
   stroke = null;
@@ -940,7 +1003,7 @@ for (const t of [painting, palette]) {
       const rgb = colourUnderPointer();
       if (rgb) { setOwn(rgb, 'your mix'); brush.dose = 0.15; }
     }
-    if (!canWork() && brush.tool !== 'picker') { say('Pick a paint from the tin first'); return; }
+    if (!canWork() && brush.tool !== 'picker') { say(medium === 'pastels' ? 'Pick a pastel from the box first' : 'Pick a paint from the tin first'); return; }
     pointer.id = e.pointerId;
     const box = el.getBoundingClientRect();
     t.ox = box.left; t.oy = box.top;
@@ -990,7 +1053,7 @@ function takeColour() {
 function track(e) {
   if (pointer.id !== null && e.pointerId !== pointer.id) return;
   pointer.x = e.clientX; pointer.y = e.clientY; pointer.type = e.pointerType;
-  pointer.inside = pointer.id !== null || !(e.target.closest && e.target.closest('.toolbar, .tools button, .palette header, .mixes'));
+  pointer.inside = pointer.id !== null || !(e.target.closest && e.target.closest('.toolbar, .tools button, .medium, .palette header, .mixes'));
 }
 addEventListener('pointermove', track);
 addEventListener('pointerdown', track);
@@ -1008,7 +1071,10 @@ brushImage.src = 'assets/brush.webp';
 let dipAt = -1e9;
 
 function drawBrush() {
-  if (!holding() || brush.tool === 'picker' || !brushImage.naturalWidth) return;
+  if (!holding() || brush.tool === 'picker') return;
+  brushArt.style.transform = '';
+  if (lays(brush.tool) && medium === 'pastels' || brush.tool === 'blender' && medium === 'pastels') { drawPastelCursor(); return; }
+  if (!brushImage.naturalWidth) return;
   const iw = brushImage.naturalWidth, ih = brushImage.naturalHeight, f = brush.size * phoneFactor() / 34;
   const w = Math.max(150, 300 * (f < 1 ? Math.sqrt(f) : Math.pow(f, 0.4))), h = w * ih / iw, tool = brush.tool;
   brushArt.width = iw; brushArt.height = ih;
@@ -1030,6 +1096,63 @@ function drawTool(c, tool, rgb) {
   const wet = c.createLinearGradient(732, 142, 775, 122), [r, g, b] = rgb;
   wet.addColorStop(0, `rgba(${r},${g},${b},0)`); wet.addColorStop(0.5, `rgba(${r},${g},${b},.74)`); wet.addColorStop(1, `rgba(${r},${g},${b},.86)`);
   c.fillStyle = wet; c.fillRect(700, 60, 160, 120);
+}
+
+/* ---------- oil pastels: drawn at their true width, so the tip covers exactly what it marks ---------- */
+const tone = (rgb, k) => `rgb(${rgb.map(v => Math.round(clamp(k > 0 ? v + (255 - v) * k : v * (1 + k), 0, 255)))})`;
+function round3(c, wide, stops) { const g = c.createLinearGradient(0, -wide / 2, 0, wide / 2); stops.forEach(([t, v]) => g.addColorStop(t, v)); c.fillStyle = g; }
+const waxStops = rgb => [[0, tone(rgb, -0.22)], [.16, tone(rgb, 0.16)], [.3, tone(rgb, 0.42)], [.44, tone(rgb, 0.08)], [.75, tone(rgb, -0.14)], [1, tone(rgb, -0.42)]];
+// A stick lying along the x axis with the middle of its worn tip at 0,0. `wide` across, `long` from end to end.
+function drawStick(c, wide, long, rgb) {
+  const h = wide / 2, cut = -wide * 1.15;
+  c.shadowColor = 'rgba(40,32,24,.36)'; c.shadowBlur = wide * 0.35 + 4; c.shadowOffsetX = wide * 0.16 + 2; c.shadowOffsetY = wide * 0.3 + 4;
+  round3(c, wide, waxStops(rgb));
+  c.beginPath(); c.moveTo(cut - 2, -h); c.lineTo(-h * 0.2, -h * 0.97); c.bezierCurveTo(h * 0.75, -h * 0.9, h * 1.02, -h * 0.3, h * 0.9, h * 0.25); c.bezierCurveTo(h * 0.75, h * 0.85, h * 0.2, h, -h * 0.3, h * 0.98); c.lineTo(cut - 2, h); c.closePath(); c.fill();
+  round3(c, wide * 1.08, [[0, '#b9ad98'], [.16, '#efe7d8'], [.32, '#fffdf8'], [.6, '#efe6d5'], [1, '#a2957e']]);
+  c.beginPath(); c.roundRect(-long, -h * 1.06, long + cut, wide * 1.06, wide * 0.1); c.fill();
+  c.shadowColor = 'transparent';
+  c.save(); c.clip();
+  round3(c, wide * 1.08, waxStops(rgb));
+  c.fillRect(cut - wide * 0.62, -h * 1.1, wide * 0.3, wide * 1.2);
+  c.fillRect(-long + wide * 0.35, -h * 1.1, wide * 0.8, wide * 1.2);
+  c.fillStyle = 'rgba(50,30,10,.22)'; c.fillRect(cut - wide * 0.05, -h * 1.1, wide * 0.05, wide * 1.2);
+  c.restore();
+  // worn facets and a waxy glint on the tip
+  c.fillStyle = tone(rgb, 0.3); c.globalAlpha = 0.45; c.beginPath(); c.ellipse(h * 0.28, -h * 0.28, h * 0.42, h * 0.26, 0.5, 0, 7); c.fill(); c.globalAlpha = 1;
+}
+// The bare stick on its side, centred on 0,0 and as long as the mark it makes.
+function drawBar(c, long, thick, rgb) {
+  c.shadowColor = 'rgba(40,32,24,.36)'; c.shadowBlur = 8; c.shadowOffsetX = 4; c.shadowOffsetY = 7;
+  round3(c, thick, waxStops(rgb));
+  c.beginPath(); c.roundRect(-long / 2, -thick / 2, long, thick, thick * 0.32); c.fill();
+  c.shadowColor = 'transparent';
+  c.fillStyle = tone(rgb, -0.3); c.globalAlpha = 0.35;
+  for (let i = 0; i < 9; i++) c.fillRect((hash(i + 3) - 0.5) * long * 0.9, (hash(i + 60) - 0.5) * thick * 0.7, long * 0.03 + 2, 1);
+  c.globalAlpha = 1;
+}
+// A paper stump: tightly rolled grey paper with a point, stained by what it has touched.
+function drawStump(c, wide, long) {
+  const h = wide / 2, neck = -wide * 1.7;
+  c.shadowColor = 'rgba(40,32,24,.36)'; c.shadowBlur = wide * 0.35 + 4; c.shadowOffsetX = wide * 0.16 + 2; c.shadowOffsetY = wide * 0.3 + 4;
+  round3(c, wide, [[0, '#a7a49d'], [.18, '#e3e0d8'], [.34, '#fbf9f4'], [.6, '#dcd8ce'], [1, '#8f8b82']]);
+  c.beginPath(); c.moveTo(-long, -h); c.lineTo(neck, -h); c.quadraticCurveTo(-h * 0.2, -h * 0.42, h * 0.24, 0); c.quadraticCurveTo(-h * 0.2, h * 0.42, neck, h); c.lineTo(-long, h); c.closePath(); c.fill();
+  c.shadowColor = 'transparent'; c.save(); c.clip();
+  c.strokeStyle = 'rgba(90,84,74,.35)'; c.lineWidth = Math.max(0.6, wide * 0.03);
+  for (let i = 0; i < 4; i++) { const x = neck * (0.35 + i * 0.32); c.beginPath(); c.moveTo(x, -h); c.quadraticCurveTo(x + wide * 0.2, 0, x - wide * 0.1, h); c.stroke(); }
+  const g = c.createLinearGradient(h * 0.3, 0, neck * 0.8, 0); g.addColorStop(0, 'rgba(96,84,92,.75)'); g.addColorStop(1, 'rgba(96,84,92,0)');
+  c.fillStyle = g; c.fillRect(neck, -h, -neck + h, wide);
+  c.restore();
+}
+function drawPastelCursor() {
+  const c = brushArt.getContext('2d'), wide = brushWidth(), side = brush.tool === 'side', stump = brush.tool === 'blender';
+  const body = stump ? clamp(wide * 0.6, 12, 34) : Math.max(7, wide), long = side ? wide : clamp(body * 6, 110, 260);
+  const half = Math.ceil(side ? wide / 2 + 20 : long + body + 20), k = half > 200 ? 1.5 : 2;
+  brushArt.width = brushArt.height = half * 2 * k;
+  brushArt.style.cssText = `width:${half * 2}px;height:${half * 2}px;left:${-half}px;top:${-half}px`;
+  c.scale(k, k); c.translate(half, half);
+  if (side) { c.rotate(Math.PI / 2); drawBar(c, long, Math.max(9, wide * 0.15), onBrush()); return; }
+  c.rotate(-0.62);
+  if (stump) drawStump(c, body, long); else drawStick(c, body, long, onBrush());
 }
 
 const AXIS = -0.448;                   // the angle the brush lies at in the picture
@@ -1090,9 +1213,9 @@ function drawKnife(c, x, y, rgb) {
 }
 
 /* ---------- the shelf: every tool standing up, in the last colour it held ---------- */
-const lastColour = { flat: [196, 38, 43], round: [28, 63, 174], fan: [134, 168, 58], knife: null, blender: null }, drawn = {};
+const lastColour = { flat: [196, 38, 43], round: [28, 63, 174], fan: [134, 168, 58], knife: null, blender: null, stick: [196, 38, 43], side: [63, 154, 214] }, drawn = {};
 function drawShelf() {
-  if (!brushImage.naturalWidth) return;
+  if (!brushImage.naturalWidth) return;             // it draws everything again when the picture arrives
   const t = brush.tool;
   if (t in lastColour) { const rgb = onBrush(); if (rgb || t === 'knife' || t === 'blender') lastColour[t] = rgb; }
   for (const art of document.querySelectorAll('.art canvas')) {
@@ -1104,6 +1227,13 @@ function drawShelf() {
     c.scale(2, 2);
     if (tool === 'picker') { standDropper(c); continue; }
     if (tool === 'oil') { standBottle(c); continue; }
+    if (tool === 'stick' || tool === 'side' || tool === 'stump') {
+      c.translate(55, tool === 'side' ? 40 : 30); c.rotate(-Math.PI / 2);
+      if (tool === 'side') { c.translate(-110, 0); drawBar(c, 230, 34, lastColour.side); }
+      else if (tool === 'stump') { c.translate(18, 0); drawStump(c, 25, 280); }
+      else drawStick(c, 27, 280, lastColour.stick);
+      continue;
+    }
     if (tool === 'palette') { standPalette(c); continue; }
     const big = document.createElement('canvas'), iw = big.width = brushImage.naturalWidth, ih = big.height = brushImage.naturalHeight;
     drawTool(big.getContext('2d'), tool, lastColour[tool]);
@@ -1176,6 +1306,7 @@ function moveBrush(now) {
   if (!show) return;
   const busy = stroke && stroke.begun;
   const x = busy ? stroke.hx / S + surf.ox : pointer.x, y = busy ? stroke.hy / S + surf.oy : pointer.y;
+  if (brush.tool === 'side') brushArt.style.transform = `rotate(${busy ? stroke.dir : sideDir}rad)`;
   const sink = Math.sin(clamp((now - dipAt) / 260, 0, 1) * Math.PI) * 9;
   brushBox.style.transform = `translate3d(${x}px,${y + sink}px,0)`;
 }
@@ -1188,8 +1319,9 @@ function buildTin() {
   const pans = $('pans');
   PAINTS.forEach((paint, i) => {
     const b = document.createElement('button'), label = paint.name[0].toUpperCase() + paint.name.slice(1);
+    b.style.setProperty('--c', paint.hex);
     b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.setAttribute('aria-pressed', 'false');
-    if (i < 12) { b.style.backgroundPosition = i / 11 * 100 + '% 0'; pans.append(b); }
+    if (i < 12) { b.style.setProperty('--at', i / 11 * 100 + '%'); pans.append(b); }
     else { b.className = 'white'; pans.prepend(b); }           // white has the tall well on the left
     b.addEventListener('click', () => {
       dipAt = performance.now();
@@ -1201,8 +1333,8 @@ function buildTin() {
 let lastTool = 'flat', beforeBlender = 'flat';
 function choose(paint, button) {
   dip(paint);
-  if (brush.tool === 'knife') brush.loaded = true;
-  else if (TOOLS[brush.tool].kind > 2) brush.tool = lastTool;
+  if (brush.tool === 'knife' && medium === 'oils') brush.loaded = true;
+  else if (!lays(brush.tool)) brush.tool = lastTool;
   pressed(button); refresh();
 }
 function refresh() {
@@ -1216,9 +1348,35 @@ function setTool(tool) {
   finishStroke();
   brush.picked = false;
   if (tool === 'knife' || brush.scraped !== null) { brush.loaded = false; brush.scraped = null; }      // picked up clean, and wiped clean by a second press
-  if (TOOLS[tool].kind < 3) lastTool = tool;
+  if (TOOLS[tool].only && TOOLS[tool].only !== medium) setMedium(TOOLS[tool].only);
+  if (lays(tool)) lastTool = tool;
   brush.tool = tool;
   refresh();
+}
+/* Oil paints or oil pastels: each has its own tools and box. The picture, the colour in your
+   hand and everything else stay the same, so the two can be used together. */
+const lastOf = { oils: 'flat', pastels: 'stick' };
+let paletteOpen = false;
+function setMedium(m) {
+  if (m === medium) return;
+  finishStroke();
+  lastOf[medium] = lastTool;
+  if (medium === 'oils') { paletteOpen = !$('palette').hidden; togglePalette(false); }
+  medium = m;
+  brush.loaded = brush.picked = false; brush.scraped = brush.streaks = null;
+  brush.tool = lastTool = beforeBlender = lastOf[m];
+  brush.left = brush.paint ? SETTINGS.paintLasts : 0;
+  dressMedium();
+  if (m === 'oils') togglePalette(paletteOpen);
+  refresh();
+}
+function dressMedium() {
+  const wax = medium === 'pastels', down = wax ? 'Put the pastel down' : 'Put the brush down';
+  document.documentElement.dataset.medium = medium;
+  for (const b of document.querySelectorAll('[data-set]')) b.setAttribute('aria-pressed', b.dataset.set === medium);
+  $('tin').setAttribute('aria-label', wax ? 'Box of oil pastels' : 'Paint tin');
+  document.querySelector('.word').textContent = wax ? 'Pastel size' : 'Brush size';
+  $('down').setAttribute('aria-label', down); $('down').title = down + ' (Esc)';
 }
 function toggleBlender() {                         // a second press goes back to the last tool
   if (brush.tool === 'blender') setTool(beforeBlender);
@@ -1229,7 +1387,7 @@ function toggleBlender() {                         // a second press goes back t
 function setOwn(rgb, name) {
   brush.paint = { name, rgb, own: true, hex: '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('') };
   brush.left = SETTINGS.paintLasts; brush.streaks = brush.scraped = null;
-  if (brush.tool === 'knife') brush.loaded = true;
+  if (brush.tool === 'knife' && medium === 'oils') brush.loaded = true;
   pressed(null); refresh();
 }
 const kept = [];
@@ -1262,7 +1420,7 @@ function pressed(button) {
 }
 function putDown() {
   finishStroke();
-  brush.paint = null; brush.left = 0; brush.tool = lastTool = 'flat'; brush.loaded = false;
+  brush.paint = null; brush.left = 0; brush.tool = lastTool = medium === 'oils' ? 'flat' : 'stick'; brush.loaded = false;
   pressed(null); refresh();
 }
 
@@ -1271,11 +1429,13 @@ let notice = '', noticeUntil = 0;
 function say(text) { notice = text; noticeUntil = performance.now() + 2200; }
 function updateStatus(now) {
   const f = paintLeft();
-  let text = 'Pick a paint from the tin';
-  if (brush.tool === 'blender') text = brush.picked ? 'Your mix is ready to paint with' : 'Blending wet paint';
+  const wax = medium === 'pastels';
+  let text = wax ? 'Pick a pastel from the box' : 'Pick a paint from the tin';
+  if (brush.tool === 'blender') text = wax ? 'Smudging with a paper stump' : brush.picked ? 'Your mix is ready to paint with' : 'Blending wet paint';
   else if (brush.tool === 'oil') text = 'Smoothing with linseed oil';
   else if (brush.tool === 'picker') text = 'Tap a colour to pick it up';
-  else if (brush.tool === 'knife') text = brush.loaded ? 'Spreading ' + brush.paint.name : 'Scraping off wet paint';
+  else if (brush.tool === 'knife') text = brush.loaded ? 'Spreading ' + brush.paint.name : wax ? 'Scraping off pastel' : 'Scraping off wet paint';
+  else if (brush.paint && wax) text = 'Drawing with ' + brush.paint.name;
   else if (brush.paint) text = f <= 0 ? 'Out of paint. The brush still blends' : (f < 0.25 ? 'Running low on ' : 'Painting with ') + brush.paint.name;
   if (now < noticeUntil) text = notice;
   if (text !== shown.text) $('status').textContent = shown.text = text;
@@ -1343,7 +1503,8 @@ $('wipe').addEventListener('click', wipe);
 $('save').addEventListener('click', save);
 $('down').addEventListener('click', putDown);
 $('size').addEventListener('input', e => setSize(+e.target.value));
-const KEYS = { f: 'flat', r: 'round', g: 'fan', k: 'knife', o: 'oil', i: 'picker' };
+for (const b of document.querySelectorAll('[data-set]')) b.addEventListener('click', () => setMedium(b.dataset.set));
+const KEYS = { t: 'stick', s: 'side', f: 'flat', r: 'round', g: 'fan', k: 'knife', o: 'oil', i: 'picker' };
 addEventListener('keydown', e => {
   const cmd = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (e.key === 'Escape') putDown();
@@ -1352,7 +1513,8 @@ addEventListener('keydown', e => {
   else if (cmd && k === 's') { e.preventDefault(); save(); }
   else if (!cmd && !e.altKey && k === 'b') toggleBlender();
   else if (!cmd && !e.altKey && KEYS[k]) setTool(KEYS[k]);
-  else if (!cmd && !e.altKey && k === 'm') togglePalette();
+  else if (!cmd && !e.altKey && k === 'm') { if (medium === 'oils') togglePalette(); }
+  else if (!cmd && !e.altKey && k === 'p') setMedium(medium === 'oils' ? 'pastels' : 'oils');
   else if (!cmd && !e.altKey && k === 'd') setTheme(!isDark());
   else if (!cmd && (k === '[' || k === ']')) setSize(brush.size + (k === ']' ? 4 : -4));
 });

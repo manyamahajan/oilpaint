@@ -13,6 +13,11 @@ stays on the knife, so your next stroke spreads it until it runs out. Press Knif
 new paint covers it. On the **mixing palette**, put paints down and stir: the brush takes up
 the mix, and colours you have used stay as dabs under it.
 
+**Oil pastels:** the switch on the left changes between oil paints and oil pastels, on the same
+picture. A pastel catches on the canvas weave, so one pass is grainy and more passes fill it in.
+Use the tip, the side of the stick for broad strokes, the paper stump to smudge and the knife to
+scrape (`pastelBody` in `SETTINGS` sets how heavy it is).
+
 **Tune it:** canvas texture (`canvasTexture`), how colourful mixtures are (`vividMix`), brush width, how long the paint lasts (endless by default), thickness, shine and
 pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 
@@ -22,6 +27,8 @@ pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 | `F` `R` `G` `K` | Flat brush, round brush, fan brush, palette knife |
 | `B` | Blender on / back to your last tool |
 | `O` | Linseed oil: smooths out brush marks without mixing the colours |
+| `P` | Switch between oil paints and oil pastels |
+| `T` `S` | Pastel tip, pastel side |
 | `I` | Eyedropper |
 | `D` | Dark mode on / off (the picture saves on the surface colour you see) |
 | `M` | Show or hide the mixing palette |
