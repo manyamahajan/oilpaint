@@ -24,7 +24,6 @@ const SETTINGS = {
   waxBody: 1,            // how thick the pastel builds up: 0.5 = thin, 1 = waxy, 2 = like candle wax
   metal: 1,             // how brightly gold, silver and copper reflect
   glitter: 1,           // how brightly glitter flashes
-  tilt: 1,              // how far the light moves when you tilt: 0 = not at all
   volume: 0.8,          // loudness of the sounds, 0 to 1
   maxZoom: 6,            // how far you can zoom in
   spacing: 0.8,        // the brush is pressed down once per this many px
@@ -40,7 +39,7 @@ const PAINTS = [
   ['leaf green', '#86a83a'], ['brown', '#8f5628'], ['ink black', '#1c1d21'],
   ['white', '#fbfaf6'],
   // the last two numbers: how much metal, and how much glitter, is in the paint
-  ['gold leaf', '#dba63a', 255, 0], ['silver leaf', '#c2c7cd', 255, 0], ['copper leaf', '#c87a52', 255, 0],
+  ['gold leaf', '#dba63a', 255, 0], ['silver leaf', '#adb3bb', 255, 0], ['copper leaf', '#c87a52', 255, 0],
   ['gold glitter', '#d9a02c', 60, 255], ['rose glitter', '#d9487e', 30, 255], ['ice glitter', '#b9cfe0', 60, 255], ['violet glitter', '#6a45b8', 30, 255]
 ].map(([name, hex, metal = 0, glitter = 0]) => ({
   name, hex, foil: [metal, glitter], rgb: [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
@@ -188,7 +187,6 @@ function sizeSurface(w, h) {
 }
 
 function markDirty(x0, y0, x1, y1) {
-  changes++;
   // Shadows fall down and to the right, so reach further that way.
   const reach = Math.ceil(7 * S);
   const back = Math.ceil(2.2 * S) + 2;               // and the soft light on pastel looks this far around
@@ -313,33 +311,18 @@ function makeWeave() {
   }
 }
 let relief = new Float32Array(0), wetRelief, coverage;
-/* The light. It comes from the top left; tilting moves it by x and y, from -1 to 1. */
-const REST = { x: 0, y: 0 };
-let light = REST;                                 // what the painting is lit by now
-function lamp({ x, y }) {
-  if (!x && !y) return [0.48, 0.56, 0.675, 0.262, 0.306, 0.915];
-  // it swings round the painting and only rises a little: from straight above, everything would look flat and washed out
-  const turn = 0.8622 + (x - y) * 0.75, out = 0.7376 - (x + y) * 0.08;
-  let a = Math.cos(turn) * out, b = Math.sin(turn) * out, c = 0.675;
-  const l = Math.hypot(a, b, c); a /= l; b /= l; c /= l;
-  const h = Math.hypot(a, b, c + 1);
-  return [a, b, c, a / h, b / h, (c + 1) / h];     // towards the light, and halfway between it and the eye
-}
 const RGB = [0, 0, 0];
-/* Metal and glitter. Metal has little colour of its own: it reflects bright and dark bands that slide as the
-   light moves, broken up by the crinkles of the leaf. Glitter is thousands of flat flecks, each facing its own
-   way, and only the few that face the light flash. */
-function metal(r, g, b, nx, ny, X, Y, fm, fg, beam) {
+/* Metal and glitter. Metal is smooth and bright: its shine follows the brush marks, over a slow, soft sheen.
+   Glitter is thousands of flat flecks, each facing its own way, and only the few that face the light flash. */
+function metal(r, g, b, nx, ny, X, Y, fm, fg) {
   const A = X * 0.829 + Y * 0.559, B = Y * 0.829 - X * 0.559;       // turned, so no rows or columns show
   if (fm > 0.01) {
-    const mx = nx * 0.8 + (noise(A / 3.4, B / 3.4) - 0.5) * 0.8 + (noise(A / 13, B / 13 + 70) - 0.5) * 0.7;
-    const my = ny * 0.8 + (noise(A / 3.4 + 90, B / 3.4) - 0.5) * 0.8 + (noise(B / 1.4 + 40, A / 1.4) - 0.5) * 0.3;
-    const face = -(mx * (0.7 - 0.45 * beam.x + 0.3 * beam.y) + my * (0.75 - 0.45 * beam.y + 0.3 * beam.x));
-    const sweep = 0.5 + 0.5 * Math.cos((X + Y * 0.62) / 70 - beam.x * 3.4 - beam.y * 2.6 + face * 2.1), band = sweep * sweep * sweep;
-    const env = clamp(0.62 + 0.5 * face, 0.24, 1.15) + band * 0.5 * SETTINGS.metal, hot = clamp(env - 1, 0, 0.8) * SETTINGS.metal;
-    r += (r * 0.12 + RGB[0] * env * 0.9 + hot * hot * 250 - r) * fm;
-    g += (g * 0.12 + RGB[1] * env * 0.9 + hot * hot * 235 - g) * fm;
-    b += (b * 0.12 + RGB[2] * env * 0.9 + hot * hot * 190 - b) * fm;
+    const face = -(nx * 0.65 + ny * 0.75) / Math.sqrt(1 + (nx * nx + ny * ny) * 0.8);          // how far it leans to the light
+    const sheen = noise(A / 46, B / 120 + 70), glow = clamp(face, 0, 1);
+    const env = clamp(0.95 + 0.62 * face + 0.14 * (sheen - 0.5), 0.68, 1.25), hot = (glow * 0.35 + glow * glow * 1.1 + smooth(0.45, 0.95, sheen) * (0.34 + 0.9 * glow)) * SETTINGS.metal;
+    r += (RGB[0] * env + (255 - RGB[0] * 0.6) * hot * 0.75 - r) * fm;
+    g += (RGB[1] * env + (248 - RGB[1] * 0.6) * hot * 0.7 - g) * fm;
+    b += (RGB[2] * env + (225 - RGB[2] * 0.6) * hot * 0.55 - b) * fm;
   }
   if (fg > 0.02) for (let coat = 0; coat < 2; coat++) {              // fine glitter, with bigger flecks scattered over it
     const cell = coat ? 3.1 : 1.45, P = (coat ? B + 500 : A) / cell, row = Math.floor(P), Q = (coat ? A : B) / cell + NOISE[(row * 911) & 65535] * 7, col = Math.floor(Q);
@@ -349,7 +332,7 @@ function metal(r, g, b, nx, ny, X, Y, fm, fg, beam) {
     const size = coat ? 0.16 + 0.2 * n0 : 0.3 + 0.3 * n0, dx = P - row - size - (1 - 2 * size) * n1, dy = Q - col - size - (1 - 2 * size) * n2;
     const fleck = clamp((size - Math.sqrt(dx * dx + dy * dy)) * cell * 1.6, 0, 1);
     if (fleck <= 0) continue;
-    const u = NOISE[(at + 5003) & 65535] * 2.6 - 1.3 - beam.x - nx * 0.3, v = NOISE[(at + 33013) & 65535] * 2.6 - 1.3 - beam.y - ny * 0.3;
+    const u = NOISE[(at + 5003) & 65535] * 2.6 - 1.3 - nx * 0.3, v = NOISE[(at + 33013) & 65535] * 2.6 - 1.3 - ny * 0.3;
     const flash = Math.exp(-(u * u + v * v) * (coat ? 9 : 16)) * SETTINGS.glitter, own = 0.36 + 0.95 * n0 * n0 + 0.25 * n2;
     const hue = (n1 - 0.5) * 60, k = fleck * Math.min(1, fg * 1.5);
     r += (RGB[0] * own + hue + flash * 290 - r) * k; g += (RGB[1] * own + (n2 - 0.5) * 40 + flash * 280 - g) * k; b += (RGB[2] * own - hue + flash * 285 - b) * k;
@@ -357,8 +340,7 @@ function metal(r, g, b, nx, ny, X, Y, fm, fg, beam) {
   RGB[0] = r; RGB[1] = g; RGB[2] = b;
 }
 
-// `every` 2 looks at every second pixel, which is what a moving light uses.
-function shade(L, x0, y0, w, h, out, stride, every = 1, from = light) {
+function shade(L, x0, y0, w, h, out, stride) {
   const { z, a, p, m, f: foil, dry, w: W, h: H } = L, k = 1.25 * S, onSheet = L === painting.layer || (surf === painting && L === layer);
   const base = onSheet ? sheet() : ground, [g0, g1, g2] = base.ground, [hr, hg, hb] = base.shade, T = onSheet ? mask : null;
   // three taps along the light, so the shadow has a soft edge
@@ -379,14 +361,13 @@ function shade(L, x0, y0, w, h, out, stride, every = 1, from = light) {
       if (dry && dry.a[i]) { F[o] += dry.z[i] / DZ; C[o] = wet + dry.a[i] / 255 * (1 - wet); }
     }
   }
-  const beam = onSheet ? from : REST, [LA, LB, LC, HA, HB, HC] = lamp(beam);
   const woven = onSheet ? SETTINGS.canvasTexture * (g1 > 110 ? -17 : 13) : 0;
   if (woven && !weave) makeWeave();
   const nr = near * sw, fr = far * sw, SOFT = SETTINGS.pastelSoftness;
   const o0 = t0 * sw + s0, o1 = t1 * sw + s1, o2 = t2 * sw + s2, o3 = t3 * sw + s3, o4 = t4 * sw + s4;
-  for (let y = 0; y < h; y += every) {
-    let o = y / every * stride * 4, f = (y + pad) * sw + pad, i = (y0 + y) * W + x0;
-    for (let x = 0; x < w; x += every, o += 4, f += every, i += every) {
+  for (let y = 0; y < h; y++) {
+    let o = y * stride * 4, f = (y + pad) * sw + pad, i = (y0 + y) * W + x0;
+    for (let x = 0; x < w; x++, o += 4, f++, i++) {
       const cover = C[f], wet = a[i];
       let sh = 0;
       if (cover < 0.996) sh = (Math.min(1, F[f - o0] * C[f - o0]) * 0.4 + Math.min(1, F[f - o1] * C[f - o1]) * 0.4 + Math.min(1, F[f - o2] * C[f - o2]) * 0.2 + clamp(F[f - o3] * C[f - o3] - 1, 0, 1) * 0.16 + clamp(F[f - o4] * C[f - o4] - 1, 0, 1) * 0.08) * SETTINGS.shadow;
@@ -417,7 +398,7 @@ function shade(L, x0, y0, w, h, out, stride, every = 1, from = light) {
           nx += (sx * ease - nx) * wax; ny += (sy * ease - ny) * wax;
         }
         const l = 1 / Math.sqrt(nx * nx + ny * ny + 1);
-        const lit = (-LA * nx - LB * ny + LC) * l, glint = (-HA * nx - HB * ny + HC) * l, q = i * 3;
+        const lit = (-0.48 * nx - 0.56 * ny + 0.675) * l, glint = (-0.262 * nx - 0.306 * ny + 0.915) * l, q = i * 3;
         let r = wet > 0 ? p[q] : 0, g = wet > 0 ? p[q + 1] : 0, b = wet > 0 ? p[q + 2] : 0, gloss = wet > 0 ? 1 - m[i] * 0.0035 : 1;       // wax is matt
         if (dry && dry.a[i] && wet < 0.996) {   // dry paint: less shiny, and wet paint casts a shadow on it
           const under = dry.a[i] / 255 * (1 - wet), d = under / cover;
@@ -434,13 +415,13 @@ function shade(L, x0, y0, w, h, out, stride, every = 1, from = light) {
           if (dry && dry.a[i]) { const under = dry.a[i] / 255 * (1 - wet); fm += dry.f[i * 2] * under; fg += dry.f[i * 2 + 1] * under; }
           if (fm + fg > 2) {
             RGB[0] = r; RGB[1] = g; RGB[2] = b;
-            metal(r1, g1, b1, nx, ny, (x0 + x) / S, (y0 + y) / S, fm / cover / 255, fg / cover / 255, beam);
+            metal(r1, g1, b1, nx, ny, (x0 + x) / S, (y0 + y) / S, fm / cover / 255, fg / cover / 255);
             r1 = RGB[0]; g1 = RGB[1]; b1 = RGB[2];
           }
         }
         R += (r1 - R) * cover; G += (g1 - G) * cover; B += (b1 - B) * cover;
       }
-      out[o] = R; out[o + 1] = G; out[o + 2] = B; out[o + 3] = every > 1 && cover < 0.004 ? 0 : 255;
+      out[o] = R; out[o + 1] = G; out[o + 2] = B; out[o + 3] = 255;
     }
   }
 }
@@ -448,116 +429,6 @@ function shade(L, x0, y0, w, h, out, stride, every = 1, from = light) {
 // Redraw only the squares that changed, joining neighbours into strips.
 const STRIP = 16;
 const strip = new ImageData(DIRTY * STRIP, DIRTY);
-/* ---------- tilt to shine ----------
-   Relighting a whole painting takes too long to do for every frame. So while the light moves, a copy at half
-   sharpness is drawn a slice at a time on top, and each new copy fades in over the last. When the light comes to
-   rest, the painting itself is relit underneath and the copy fades away. */
-let changes = 0;                                  // counts everything that alters the picture
-const tilt = { on: false, want: { x: 0, y: 0 }, now: { x: 0, y: 0 }, shown: REST, pass: null, sheets: null, top: 0, up: false, seen: -1, runs: null, runsAt: -1, still: 0, centre: null };
-const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-function paintedRuns() {                          // the squares that have paint on them, in rows
-  if (tilt.runsAt === changes && tilt.runs) return tilt.runs;
-  const { w, a, dry } = layer, runs = [];
-  for (let ty = 0; ty < dh; ty++) for (let tx = 0, run = null; tx < dw; tx++) {
-    let any = false;
-    for (let y = ty * DIRTY; y < (ty + 1) * DIRTY && !any; y += 3) for (let i = y * w + tx * DIRTY, e = i + DIRTY; i < e; i += 3) if (a[i] > 0 || (dry && dry.a[i])) { any = true; break; }
-    if (!any) { run = null; continue; }
-    if (run && run.n < STRIP) run.n++; else runs.push(run = { tx, ty, n: 1 });
-  }
-  tilt.runs = runs; tilt.runsAt = changes;
-  return runs;
-}
-function hideSheets(now) {
-  if (!tilt.up) return;
-  tilt.up = false;
-  for (const c of tilt.sheets) { c.style.transition = now ? 'none' : 'opacity .2s'; c.style.opacity = 0; }
-}
-function makeSheets() {
-  const every = S >= 1.5 ? 2 : 1, w = layer.w / every, h = layer.h / every;
-  if (tilt.sheets && tilt.sheets[0].width === w && tilt.sheets[0].height === h) return;
-  if (tilt.sheets) tilt.sheets.forEach(c => c.remove());
-  tilt.sheets = [0, 1].map(() => {
-    const c = document.createElement('canvas');
-    c.className = 'glow'; c.width = w; c.height = h; c.style.width = layer.w / S + 'px'; c.style.height = layer.h / S + 'px';
-    c.setAttribute('aria-hidden', 'true');
-    c.style.transform = painting.canvas.style.transform; c.style.opacity = 0;
-    painting.canvas.after(c);
-    return c;
-  });
-  tilt.image = new ImageData(DIRTY * STRIP / every, DIRTY / every); tilt.every = every;
-}
-function moveLight(now) {                         // called once a frame, with the painting as the surface
-  const { want, now: at } = tilt;
-  if (!tilt.on && !tilt.pass && light === REST && !tilt.up) return;
-  at.x += (want.x - at.x) * 0.22; at.y += (want.y - at.y) * 0.22;
-  if (apart(want, at) < 0.01) { at.x = want.x; at.y = want.y; }
-  if (tilt.up && tilt.seen !== changes || stroke || pointer.id !== null || pinch) {       // the picture itself is changing: show it as it is
-    if (tilt.pass && tilt.pass.settles) for (const r of tilt.pass.runs) markRun(r);
-    tilt.pass = null; tilt.shown = light;
-    hideSheets(true);
-    if (stroke || pointer.id !== null || pinch) return;
-  }
-  if (!tilt.pass) {
-    if (apart(at, tilt.shown) > 0.025 || (at.x === 0 && at.y === 0 && want.x === 0 && want.y === 0 && tilt.shown !== REST && (tilt.shown.x || tilt.shown.y))) {
-      makeSheets();
-      const c = tilt.sheets[1 - tilt.top].getContext('2d');
-      c.clearRect(0, 0, layer.w, layer.h);
-      tilt.pass = { light: at.x || at.y ? { x: at.x, y: at.y } : REST, runs: paintedRuns(), k: 0, c, seen: changes };
-      tilt.still = now;
-    } else if (tilt.up && now - tilt.still > 260) {
-      light = tilt.shown;
-      tilt.pass = { settles: true, light, runs: paintedRuns(), k: 0, seen: changes };
-    } else return;
-  } else if (tilt.pass.settles && apart(at, tilt.shown) > 0.12) {                          // off again before it had settled
-    for (const r of tilt.pass.runs) markRun(r);
-    tilt.pass = null; return;
-  }
-  const p = tilt.pass, t0 = performance.now(), g = tilt.every;
-  if (p.seen !== changes) { if (p.settles) p.runs.forEach(markRun); tilt.pass = null; return; }
-  while (p.k < p.runs.length && performance.now() - t0 < 12) {
-    const { tx, ty, n } = p.runs[p.k++], x = tx * DIRTY, y = ty * DIRTY;
-    if (p.settles) { shade(layer, x, y, n * DIRTY, DIRTY, strip.data, DIRTY * STRIP); ctx.putImageData(strip, x, y, 0, 0, n * DIRTY, DIRTY); }
-    else { shade(layer, x, y, n * DIRTY, DIRTY, tilt.image.data, DIRTY * STRIP / g, g, p.light); p.c.putImageData(tilt.image, x / g, y / g, 0, 0, n * DIRTY / g, DIRTY / g); }
-  }
-  if (p.k < p.runs.length) return;
-  tilt.pass = null;
-  if (p.settles) { hideSheets(false); return; }
-  tilt.top = 1 - tilt.top; tilt.shown = p.light; tilt.seen = changes; tilt.still = now;
-  const over = tilt.sheets[tilt.top], under = tilt.sheets[1 - tilt.top];
-  under.style.zIndex = 0; over.style.zIndex = 1;
-  under.style.transition = 'none'; under.style.opacity = tilt.up ? 1 : 0;
-  over.style.transition = 'none'; over.style.opacity = 0; void over.offsetWidth;
-  over.style.transition = 'opacity .14s linear'; over.style.opacity = 1;
-  tilt.up = true;
-}
-function markRun({ tx, ty, n }) { dirty.fill(1, ty * dw + tx, ty * dw + tx + n); anyDirty = true; }
-function leaning(e) {                             // the device's tilt, measured from how it was held at the start
-  if (e.beta === null || e.gamma === null) return;
-  const turn = (screen.orientation ? screen.orientation.angle : window.orientation || 0) * Math.PI / 180;
-  const c = Math.cos(turn), n = Math.sin(turn), x = e.gamma * c + e.beta * n, y = e.beta * c - e.gamma * n;
-  if (!tilt.centre || tilt.centre.turn !== turn) tilt.centre = { x, y, turn };
-  tilt.sensed = true;
-  aim((x - tilt.centre.x) / 24, (y - tilt.centre.y) / 24);
-}
-function aim(x, y) { tilt.want.x = clamp(x, -1, 1) * SETTINGS.tilt; tilt.want.y = clamp(y, -1, 1) * SETTINGS.tilt; }
-async function toggleTilt() {
-  if (tilt.on) {
-    tilt.on = false; removeEventListener('deviceorientation', leaning); aim(0, 0);
-    say('The light is back in place');
-  } else {
-    const D = window.DeviceOrientationEvent, mouse = matchMedia('(hover: hover)').matches;
-    if (D && D.requestPermission) {               // iPhone and iPad ask first. With a mouse the sensors are not needed
-      let answer = 'denied';
-      try { answer = await D.requestPermission(); } catch (_) {}
-      if (answer !== 'granted' && !mouse) { say('Allow motion to tilt the light'); return; }
-    }
-    tilt.on = true; tilt.centre = null; tilt.sensed = false;
-    addEventListener('deviceorientation', leaning);
-    say(mouse ? 'Move the mouse to move the light' : 'Tilt to move the light');
-  }
-  $('tilt').setAttribute('aria-pressed', tilt.on);
-}
-
 function redraw() {
   if (!anyDirty) return;
   anyDirty = false;
@@ -1407,7 +1278,6 @@ function setView(k, x, y) {
   if (k < 1.03) k = 1;
   view.k = k; view.x = clamp(x, innerWidth * (1 - k), 0); view.y = clamp(y, innerHeight * (1 - k), 0);
   painting.canvas.style.transform = k === 1 ? '' : `translate(${view.x}px,${view.y}px) scale(${k})`;
-  if (tilt.sheets) for (const c of tilt.sheets) c.style.transform = painting.canvas.style.transform;
   const b = $('zoom'), far = k > 1;
   b.classList.toggle('far', far);
   b.querySelector('b').textContent = far ? k.toFixed(1).replace('.0', '') + '×' : '';
@@ -2181,9 +2051,8 @@ $('paper').addEventListener('click', () => openPapers());
 function toggleTape() { setTool(brush.tool === 'tape' ? lastTool : 'tape'); }
 $('tape').addEventListener('click', toggleTape);
 $('peel').addEventListener('click', peelTape);
-$('tilt').addEventListener('click', toggleTilt);
 $('sound').addEventListener('click', toggleSound);
-addEventListener('pointermove', e => { if (tilt.on && !tilt.sensed && e.pointerType === 'mouse') aim(e.clientX / innerWidth * 2 - 1, e.clientY / innerHeight * 2 - 1); });
+
 $('zoom').addEventListener('click', () => view.k > 1 ? setView(1, 0, 0) : zoomStep(2));
 addEventListener('wheel', e => {
   const over = e.target === painting.canvas, zooms = e.ctrlKey || e.metaKey;
@@ -2204,7 +2073,6 @@ addEventListener('keydown', e => {
   else if (!cmd && k === '-') zoomStep(1 / 1.5);
   else if (!cmd && k === '0') setView(1, 0, 0);
   else if (!cmd && !e.altKey && k === 'a') toggleTape();
-  else if (!cmd && !e.altKey && k === 'l') toggleTilt();
   else if (!cmd && !e.altKey && k === 'q') toggleSound();
   else if (cmd && k === 'z') { e.preventDefault(); e.shiftKey ? travel(redoStack, undoStack) : travel(undoStack, redoStack); }
   else if (cmd && k === 'y') { e.preventDefault(); travel(redoStack, undoStack); }
@@ -2224,7 +2092,6 @@ function frame(now) {
   if (stroke && !queue.length && ++quiet > 2) catchUp();
   const was = surf;
   for (const t of [painting, palette]) { use(t); redraw(); }
-  use(painting); moveLight(now);
   use(was);
   moveBrush(now);
   rub(now);

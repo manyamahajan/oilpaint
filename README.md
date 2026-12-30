@@ -44,8 +44,7 @@ pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 - **Masking tape** (`A`): drag to lay a strip, paint over it, then press *Peel off tape*.
 - **Zoom**: pinch with two fingers, use the magnifier, Ctrl/Cmd + scroll, or `+` `-` `0`. Hold Space and drag to move around. `maxZoom` in `SETTINGS` sets the limit.
 
-## Metal, glitter, light and sound
+## Metal, glitter and sound
 
 - **Metals and glitter**: gold, silver and copper leaf, and gold, rose, ice and violet glitter, in both oil paint and pastel. `metal` and `glitter` in `SETTINGS` set how bright they are.
-- **Moving light** (`L`): press the sparkle button, then tilt the device or move the mouse. `tilt` sets how far the light moves.
 - **Sounds** (`Q`): made in the browser from noise and tones, with no audio files. `volume` sets the loudness.
