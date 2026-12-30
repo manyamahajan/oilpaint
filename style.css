@@ -46,7 +46,7 @@ html, body {
 }
 body { position: fixed; inset: 0; }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
-#surface { position: absolute; left: 0; top: 0; display: block; touch-action: none; background: var(--surface); }
+#surface { transform-origin: 0 0; position: absolute; left: 0; top: 0; display: block; touch-action: none; background: var(--surface); }
 :focus-visible { outline: 3px solid #4a7dff; outline-offset: 2px; }
 
 /* The brush replaces the cursor over the surface and the tin. */
@@ -69,7 +69,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 }
 .toolbar { display: flex; align-items: center; gap: 10px; touch-action: manipulation; }
 .toolbar > * { height: 50px; border-radius: 25px; background: var(--panel); box-shadow: var(--lift); pointer-events: auto; }
-.painting .toolbar > *, .painting .tin, .painting .tools button, .painting .medium button, .painting .palette header, .painting .mixes { pointer-events: none; }
+.painting .toolbar > *, .painting .tin, .painting .tools button, .painting .medium button, .painting .side, .painting .palette header, .painting .mixes { pointer-events: none; }
 
 .readout { position: relative; display: flex; align-items: center; gap: 11px; padding: 0 20px 0 13px; min-width: 0; }
 .readout::before { content: ""; flex: none; width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 32% 28%, rgba(255,255,255,.5), transparent 45%) var(--now, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 22%, transparent); }
@@ -110,9 +110,30 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .medium button[aria-pressed="true"] { background: var(--strong); color: var(--on-strong); }
 .medium svg { flex: none; width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .medium .fill { fill: currentColor; }
+.extras { display: flex; gap: 2px; }
+.medium .extras button { flex: 1 1 0; justify-content: center; padding: 0; color: var(--ink); }
+.medium .extras button[aria-pressed="true"] { color: var(--on-strong); }
+#zoom b { display: none; font-weight: 650; font-variant-numeric: tabular-nums; }
+#zoom.far { background: var(--hover); }
+#zoom.far b { display: block; }
+#zoom.far svg { display: none; }
+/* beside it: the paper swatches, and a button to peel the tape */
+.side {
+  position: fixed; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; pointer-events: none;
+  left: calc(var(--edge) + 158px + env(safe-area-inset-left)); top: calc(var(--edge) + 64px + env(safe-area-inset-top));
+}
+.side > * { pointer-events: auto; background: var(--panel); box-shadow: var(--lift); }
+.side [hidden] { display: none !important; }
+#peel { height: 40px; padding: 0 17px; border-radius: 20px; font-weight: 600; background: #ecdcae; color: #3a2f12; }
+#peel:hover { filter: brightness(.96); }
+#papers { display: flex; gap: 6px; padding: 6px; border-radius: 22px; }
+#papers button { width: 32px; height: 32px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 26%, transparent); }
+#papers button[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--panel), 0 0 0 2.5px var(--ink); }
+.strip { position: fixed; left: 0; top: 0; z-index: 1; pointer-events: none; background: repeating-linear-gradient(90deg, rgba(255,255,255,.12) 0 1px, transparent 1px 4px), #e9d9aa; box-shadow: 0 2px 6px rgba(40,30,10,.28); opacity: .92; }
+.strip[hidden] { display: none; }
 [data-only="pastels"], [data-medium="pastels"] [data-only="oils"] { display: none !important; }
 [data-medium="pastels"] [data-only="pastels"] { display: flex !important; }
-[data-medium="pastels"] .tools { max-width: 400px; }
+[data-medium="pastels"] .tools { max-width: 470px; }
 
 /* ---------- the desk: palette and shelf, beside the tin ---------- */
 .desk {
@@ -195,7 +216,9 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   .medium { flex-direction: row; top: calc(var(--edge) + 58px + env(safe-area-inset-top)); padding: 4px; border-radius: 20px; }
   .medium button { height: 34px; padding: 0 12px 0 8px; gap: 6px; border-radius: 16px; font-size: 13px; }
   .medium svg { width: 20px; height: 20px; }
-  [data-medium="pastels"] .tools { max-width: 330px; }
+  .medium .extras button { min-width: 36px; }
+  .side { left: calc(var(--edge) + 346px + env(safe-area-inset-left)); top: calc(var(--edge) + 58px + env(safe-area-inset-top)); }
+  [data-medium="pastels"] .tools { max-width: 365px; }
   .tools::before { border-radius: 6px; }
   .tools span { margin-bottom: 3px; height: 22px; line-height: 22px; font-size: 11px; letter-spacing: -.01em; padding: 0 3px; }
   .art canvas { width: 66px; height: 156px; left: 22px; transform: translateY(20px); }
@@ -209,6 +232,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   :root { --edge: 8px; --tin: min(420px, 100vw - 16px); --tin-h: 126px; }
   .toolbar { flex-wrap: wrap; gap: 6px; }
   .medium { top: calc(var(--edge) + 98px + env(safe-area-inset-top)); }
+  .side { left: calc(var(--edge) + env(safe-area-inset-left)); top: calc(var(--edge) + 146px + env(safe-area-inset-top)); }
   .toolbar > * { height: 42px; border-radius: 21px; }
   .readout { flex: 1 1 0; padding: 0 12px 0 9px; gap: 9px; }
   .readout::before { width: 24px; height: 24px; }
@@ -237,6 +261,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   .pans { gap: 6px; }
   .toolbar { flex-wrap: nowrap; }
   .medium { top: calc(var(--edge) + 50px + env(safe-area-inset-top)); }
+  .side { left: calc(var(--edge) + 346px + env(safe-area-inset-left)); top: calc(var(--edge) + 50px + env(safe-area-inset-top)); }
   .toolbar > * { height: 42px; border-radius: 21px; }
   .buttons { width: auto; padding: 3px; }
   .buttons button { height: 36px; min-width: 36px; padding: 0 8px; }

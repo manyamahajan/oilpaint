@@ -22,6 +22,7 @@ const SETTINGS = {
   pastelGrain: 0.2,      // 0 = creamy smooth, 0.2 = a little tooth, 1 = rough and sandy
   pastelSoftness: 0.75,  // how soft the light on the pastel is: 0 = crisp, like the oil paint, 1 = very soft
   waxBody: 1,            // how thick the pastel builds up: 0.5 = thin, 1 = waxy, 2 = like candle wax
+  maxZoom: 6,            // how far you can zoom in
   spacing: 0.8,        // the brush is pressed down once per this many px
   maxPixelRatio: 2,    // sharpness limit, to keep large screens fast
   undoSteps: 40,       // most undo steps kept
@@ -48,7 +49,9 @@ const TOOLS = {
   oil:     { kind: 6, scale: 1.3, only: 'oils' },    // linseed oil: levels brush marks, leaves the colours where they are
   picker:  { kind: 5, scale: 1 },      // takes a colour from the painting
   stick:   { kind: 7, scale: 0.6, only: 'pastels' },   // the tip of an oil pastel
-  side:    { kind: 8, scale: 1.9, only: 'pastels' }    // the same stick laid on its side
+  side:    { kind: 8, scale: 1.9, only: 'pastels' },   // the same stick laid on its side
+  scratch: { kind: 9, scale: 0.22, only: 'pastels' },  // a point that scratches through to the colour below
+  tape:    { kind: 10, scale: 1.3 }    // masking tape
 };
 
 /* ---------- small helpers ---------- */
@@ -111,17 +114,18 @@ function mix3(r, g, b, r2, g2, b2, t) {
 const TILE = 64;           // undo is stored in squares this big
 const DIRTY = 32;          // redrawing happens in squares this big
 
-const PLANES = [['z', 1], ['a', 1], ['p', 3], ['m', 1]];   // and how many values each keeps per pixel
+const PLANES = [['z', 1], ['a', 1], ['p', 3], ['m', 1], ['u', 4]];   // u: the colour under the top one, and whether there is one
+const planesOf = from => from.u ? PLANES : PLANES.slice(0, 4);           // dry paint is one solid layer   // and how many values each keeps per pixel
 
 function makeLayer(w, h) {
   const n = w * h;
-  return { w, h, z: new Float32Array(n), a: new Float32Array(n), p: new Uint8ClampedArray(n * 3), m: new Uint8Array(n), dry: null };
+  return { w, h, z: new Float32Array(n), a: new Float32Array(n), p: new Uint8ClampedArray(n * 3), m: new Uint8Array(n), u: new Uint8Array(n * 4), stamp: new Uint8Array(n), dry: null };
 }
 // Paint that has dried lies under the wet layer. It is made the first time something dries.
 const DZ = 4096;           // dry height is kept in whole steps of 1/4096
 function makeDry(w, h) { return { z: new Uint16Array(w * h), a: new Uint8Array(w * h), p: new Uint8ClampedArray(w * h * 3), m: new Uint8Array(w * h) }; }
 function copyPlanes(from, to, fw, fh, tw) {
-  for (const [k, m] of PLANES) for (let y = 0; y < fh; y++) to[k].set(from[k].subarray(y * fw * m, (y + 1) * fw * m), y * tw * m);
+  for (const [k, m] of planesOf(from)) for (let y = 0; y < fh; y++) to[k].set(from[k].subarray(y * fw * m, (y + 1) * fw * m), y * tw * m);
 }
 
 let S = 1;                 // surface pixels per CSS pixel
@@ -129,7 +133,7 @@ let S = 1;                 // surface pixels per CSS pixel
 /* There are two surfaces: the painting and the little mixing palette. The one in
    use lends its paint to the variables below. */
 const painting = { canvas: $('surface') }, palette = { canvas: $('mixer') };
-for (const t of [painting, palette]) Object.assign(t, { ctx: t.canvas.getContext('2d', { alpha: false }), layer: null, dirty: null, dw: 0, dh: 0, anyDirty: false, ox: 0, oy: 0 });
+for (const t of [painting, palette]) Object.assign(t, { ctx: t.canvas.getContext('2d', { alpha: false }), layer: null, dirty: null, dw: 0, dh: 0, anyDirty: false, ox: 0, oy: 0, k: 1 });
 let surf = painting;
 let { canvas, ctx, layer, dirty, dw, dh, anyDirty } = painting;
 function use(t) {
@@ -157,6 +161,8 @@ function fitSurface() {
   }
   weave = null;
   sizeSurface(w, h);
+  if (!old) tapes = [];
+  buildMask();
   markDirty(0, 0, w, h); redraw();
 }
 function fitPalette() {
@@ -191,6 +197,93 @@ function markDirty(x0, y0, x1, y1) {
 // The bare surface and the shadow on it, for light and dark mode.
 const THEMES = { light: { ground: [255, 255, 255], shade: [58, 48, 38] }, dark: { ground: [31, 33, 37], shade: [4, 4, 6] } };
 let ground = THEMES.light;
+// Paper for the painting. Plain is white, or dark in dark mode.
+const PAPERS = [['plain', null], ['cream', [247, 237, 214]], ['kraft', [203, 170, 126]], ['blue', [176, 198, 212]], ['grey', [142, 145, 150]], ['black', [32, 31, 33]]]
+  .map(([name, rgb]) => ({ name, ground: rgb, shade: rgb && rgb[0] > 100 ? rgb.map(v => v * 0.24 | 0) : THEMES.dark.shade }));
+let paper = PAPERS[0];
+const sheet = () => paper.ground ? paper : ground;
+
+/* ---------- masking tape ----------
+   Laying tape lifts out the paint under it and keeps it safe. New paint lands on the tape like on
+   anything else. Peeling puts back what was there, which leaves a crisp edge. */
+let tapes = [], mask = null;                     // the strips, and how much of each pixel they cover
+const TAPE = [233, 217, 170];
+function tapeCover(t, x, y) {                    // 0 to 1, with a clean edge along it and torn ends
+  const dx = x - t.x0, dy = y - t.y0, along = dx * t.c + dy * t.n, across = dy * t.c - dx * t.n;
+  const torn = (noise(across / S / 2.2 + t.seed, 3) - 0.5) * 7 * S;
+  return clamp(Math.min(t.w / 2 - Math.abs(across), along + torn, t.len - along + torn) + 0.5, 0, 1);
+}
+function eachTaped(t, f) {
+  const { w, h } = layer, ex = Math.abs(t.n) * t.w / 2 + 6 * S, ey = Math.abs(t.c) * t.w / 2 + 6 * S;
+  const x1 = Math.min(w - 1, Math.ceil(Math.max(t.x0, t.x1) + ex)), y1 = Math.min(h - 1, Math.ceil(Math.max(t.y0, t.y1) + ey));
+  for (let y = Math.max(0, Math.floor(Math.min(t.y0, t.y1) - ey)); y <= y1; y++)
+    for (let x = Math.max(0, Math.floor(Math.min(t.x0, t.x1) - ex)); x <= x1; x++) {
+      const c = tapeCover(t, x, y);
+      if (c > 0) f(y * w + x, c, (y / TILE | 0) * 1024 + (x / TILE | 0), (y % TILE) * TILE + x % TILE);
+    }
+}
+function buildMask() {
+  mask = tapes.length ? new Uint8Array(layer.w * layer.h) : null;
+  for (const t of tapes) eachTaped(t, (i, c) => { const v = Math.round(c * 255); if (v > mask[i]) mask[i] = v; });
+  markDirty(0, 0, layer.w - 1, layer.h - 1);
+}
+function keepTile(key) {                         // remember a whole square, wet and dry
+  if (step.has(key)) return;
+  const tx = key % 1024, ty = key / 1024 | 0, t = { wet: copyTile(tx, ty) };
+  if (layer.dry) t.dry = copyTile(tx, ty, layer.dry);
+  step.set(key, t);
+}
+function layTape(t) {
+  finishStroke();
+  step = new Map(); step.tapes = tapes;
+  const { a, z, u, dry } = layer;
+  eachTaped(t, (i, c, key) => {
+    keepTile(key);
+    a[i] *= 1 - c;
+    if (c === 1) a[i] = z[i] = layer.m[i] = u[i * 4 + 3] = 0;
+    if (dry) { dry.a[i] *= 1 - c; if (c === 1) dry.z[i] = 0; }
+  });
+  if (!step.size) { step = null; return; }
+  t.below = new Map(step);
+  tapes = [...tapes, t];
+  buildMask(); commitStep();
+}
+function putBack(layerPart, tile, i, k, c) {     // one pixel, from a remembered square
+  const full = c > 0.5;
+  planesOf(layerPart).forEach(([key, m], n) => {
+    if (key === 'a') { const old = tile ? tile[n][k] : 0; layerPart.a[i] = Math.max(old, layerPart.a[i] * (1 - c) + old * c); }
+    else if (full) for (let j = 0; j < m; j++) layerPart[key][i * m + j] = tile ? tile[n][k * m + j] : 0;
+  });
+}
+function peelTape() {
+  finishStroke();
+  if (!tapes.length) { say('There is no tape to peel'); return; }
+  step = new Map(); step.tapes = tapes;
+  for (const t of tapes) for (const key of t.below.keys()) keepTile(key);
+  for (const t of [...tapes].reverse()) eachTaped(t, (i, c, key, k) => {
+    const old = t.below.get(key);
+    putBack(layer, old && old.wet, i, k, c);
+    if (layer.dry) putBack(layer.dry, old && old.dry, i, k, c);
+  });
+  for (const t of tapes) flyOff(t);
+  tapes = [];
+  buildMask(); commitStep();
+  say('Tape peeled off');
+}
+// Dry paint that is under tape at the same time as everything else.
+function dryTile(wet, dry) {
+  if (!wet) return dry || null;
+  const n = TILE * TILE, [z, a, p, m] = wet;
+  const o = dry ? dry.map(v => v.slice()) : [new Uint16Array(n), new Uint8Array(n), new Uint8ClampedArray(n * 3), new Uint8Array(n)];
+  for (let i = 0; i < n; i++) {
+    const c = a[i];
+    if (c <= 0) continue;
+    const old = o[1][i] / 255 * (1 - c), all = c + old;
+    for (let k = i * 3; k < i * 3 + 3; k++) o[2][k] = (p[k] * c + o[2][k] * old) / all;
+    o[3][i] = (m[i] * c + o[3][i] * old) / all; o[1][i] = Math.round(all * 255); o[0][i] = Math.min(65535, o[0][i] + z[i] * 0.88 * DZ);
+  }
+  return o;
+}
 
 /* The canvas weave: threads going over and under each other, lit from the top left.
    One square of it is worked out once and repeated. Values run from 0 (lit) to 1 (in shade). */
@@ -211,7 +304,8 @@ function makeWeave() {
 }
 let relief = new Float32Array(0), wetRelief, coverage;
 function shade(L, x0, y0, w, h, out, stride) {
-  const { z, a, p, m, dry, w: W, h: H } = L, k = 1.25 * S, [g0, g1, g2] = ground.ground, [hr, hg, hb] = ground.shade;
+  const { z, a, p, m, dry, w: W, h: H } = L, k = 1.25 * S, onSheet = L === painting.layer || (surf === painting && L === layer);
+  const base = onSheet ? sheet() : ground, [g0, g1, g2] = base.ground, [hr, hg, hb] = base.shade, T = onSheet ? mask : null;
   // three taps along the light, so the shadow has a soft edge
   const s1 = Math.round(1.6 * S), t1 = Math.round(2.2 * S);
   const s0 = Math.round(0.8 * S), t0 = Math.round(1.1 * S), s2 = Math.round(2.5 * S), t2 = Math.round(3.4 * S);
@@ -230,7 +324,7 @@ function shade(L, x0, y0, w, h, out, stride) {
       if (dry && dry.a[i]) { F[o] += dry.z[i] / DZ; C[o] = wet + dry.a[i] / 255 * (1 - wet); }
     }
   }
-  const woven = L === painting.layer || (surf === painting && L === layer) ? SETTINGS.canvasTexture * (ground === THEMES.light ? -17 : 13) : 0;
+  const woven = onSheet ? SETTINGS.canvasTexture * (g1 > 110 ? -17 : 13) : 0;
   if (woven && !weave) makeWeave();
   const nr = near * sw, fr = far * sw, SOFT = SETTINGS.pastelSoftness;
   const o0 = t0 * sw + s0, o1 = t1 * sw + s1, o2 = t2 * sw + s2, o3 = t3 * sw + s3, o4 = t4 * sw + s4;
@@ -241,7 +335,16 @@ function shade(L, x0, y0, w, h, out, stride) {
       let sh = 0;
       if (cover < 0.996) sh = (Math.min(1, F[f - o0] * C[f - o0]) * 0.4 + Math.min(1, F[f - o1] * C[f - o1]) * 0.4 + Math.min(1, F[f - o2] * C[f - o2]) * 0.2 + clamp(F[f - o3] * C[f - o3] - 1, 0, 1) * 0.16 + clamp(F[f - o4] * C[f - o4] - 1, 0, 1) * 0.08) * SETTINGS.shadow;
       const th = woven && cover < 0.996 ? weave[(y0 + y) % weaveSize * weaveSize + (x0 + x) % weaveSize] * woven : 0;
-      const gr = g0 + th, gg = g1 + th, gb = g2 + th * 1.1;
+      let gr = g0 + th, gg = g1 + th, gb = g2 + th * 1.1;
+      if (T && cover < 0.996) {
+        const c = T[i] / 255, X = x0 + x, Y = y0 + y;
+        if (c < 1 && X >= s1 && Y >= t1) { const d = 1 - T[i - t1 * W - s1] / 255 * 0.2 * (1 - c); gr *= d; gg *= d; gb *= d; }   // the tape's thin shadow
+        if (c > 0) {
+          const crepe = (noise(X / S / 0.9, Y / S / 3) - 0.5) * 11 + (noise(X / S / 14, Y / S / 14) - 0.5) * 9;
+          const rim = X > 0 && Y > 0 && X < W - 1 && Y < H - 1 ? (T[i + 1] - T[i - 1] + T[i + W] - T[i - W]) * 0.06 : 0;
+          gr += (TAPE[0] + crepe + rim - gr) * c; gg += (TAPE[1] + crepe + rim - gg) * c; gb += (TAPE[2] + crepe + rim - gb) * c;
+        }
+      }
       let R = gr + (hr - gr) * sh, G = gg + (hg - gg) * sh, B = gb + (hb - gb) * sh;
       if (cover >= 0.004) {
         let nx = (F[f - 1] - F[f + 1]) * k, ny = (F[f - sw] - F[f + sw]) * k;
@@ -306,7 +409,7 @@ function copyTile(tx, ty, from = layer) {
     for (let x = 0; x < TILE; x++) if (a[p + x]) { blank = false; break; }
   }
   if (blank) return null;               // bare white costs nothing to remember
-  return PLANES.map(([k, m]) => {
+  return planesOf(from).map(([k, m]) => {
     const src = from[k], t = new src.constructor(TILE * TILE * m);
     for (let y = 0; y < TILE; y++) {
       const p = ((ty * TILE + y) * w + tx * TILE) * m;
@@ -316,7 +419,7 @@ function copyTile(tx, ty, from = layer) {
   });
 }
 function putTile(tx, ty, tile, to = layer) {
-  PLANES.forEach(([k, m], c) => {
+  planesOf(to).forEach(([k, m], c) => {
     const dst = to[k];
     for (let y = 0; y < TILE; y++) {
       const p = ((ty * TILE + y) * layer.w + tx * TILE) * m;
@@ -357,6 +460,7 @@ function travel(from, to) {
     if ('dry' in t) { now.dry = copyTile(tx, ty, layer.dry); putTile(tx, ty, t.dry, layer.dry); }
     back.set(key, now);
   }
+  if (m.tapes) { back.tapes = tapes; tapes = m.tapes; buildMask(); }
   to.push(back);
   updateButtons();
 }
@@ -371,6 +475,7 @@ function wipe() {
     putTile(tx, ty, null);
     if (t.dry) putTile(tx, ty, null, layer.dry);
   });
+  if (tapes.length) { for (const key of tapes[0].below.keys()) keepTile(key); step.tapes = tapes; tapes = []; buildMask(); }
   commitStep();
 }
 function eachTile(f) {
@@ -390,6 +495,7 @@ function letDry() {
     step.set(ty * 1024 + tx, { wet, dry: copyTile(tx, ty, dry) });
     for (let y = ty * TILE; y < (ty + 1) * TILE; y++) for (let i = y * w + tx * TILE, end = i + TILE; i < end; i++) {
       const c = a[i];
+      layer.u[i * 4 + 3] = 0;
       if (c <= 0) { z[i] = 0; continue; }
       const old = dry.a[i] / 255 * (1 - c), all = c + old;
       for (let k = i * 3; k < i * 3 + 3; k++) dry.p[k] = (p[k] * c + dry.p[k] * old) / all;
@@ -400,6 +506,11 @@ function letDry() {
     }
     markDirty(tx * TILE, ty * TILE, (tx + 1) * TILE - 1, (ty + 1) * TILE - 1);
   });
+  if (tapes.some(t => [...t.below.values()].some(b => b.wet))) {              // what is under the tape dries too
+    for (const key of tapes[0].below.keys()) keepTile(key);
+    step.tapes = tapes;
+    tapes = tapes.map(t => ({ ...t, below: new Map([...t.below].map(([k, b]) => [k, { wet: null, dry: dryTile(b.wet, b.dry) }])) }));
+  }
   if (step.size) say('Dry. New paint will cover it');
   else { say('There is no wet paint to dry'); if (!had) layer.dry = null; }
   commitStep();
@@ -428,11 +539,12 @@ const brush = { paint: null, tool: 'flat', loaded: false, left: 0, size: SETTING
   scraped: null,          // how far the paint scraped up by the knife still goes, in px
   picked: false };        // the blender has taken up a mix from the palette
 //   // loaded: paint on the knife
-const lays = tool => TOOLS[tool].kind < 3 || TOOLS[tool].kind > 6;      // puts down colour of its own
+const isWax = kind => kind === 7 || kind === 8;
+const lays = tool => TOOLS[tool].kind < 3 || isWax(TOOLS[tool].kind);      // puts down colour of its own
 let medium = 'oils';     // or 'pastels'
 const paints = () => !!brush.paint && (lays(brush.tool) || (brush.tool === 'knife' && brush.loaded));
 const holding = () => !!brush.paint || !lays(brush.tool);
-const canWork = () => paints() || brush.tool === 'knife' || brush.tool === 'blender' || brush.tool === 'oil';
+const canWork = () => paints() || brush.tool === 'knife' || brush.tool === 'blender' || brush.tool === 'oil' || brush.tool === 'scratch' || brush.tool === 'tape';
 function phoneFactor() { return Math.min(innerWidth, innerHeight) < 600 ? SETTINGS.phoneScale : 1; }
 function brushWidth() { return brush.size * phoneFactor() * TOOLS[brush.tool].scale; }
 const ENDLESS = SETTINGS.paintLasts === Infinity;
@@ -440,8 +552,26 @@ function paintLeft() { return !paints() ? 0 : brush.tool === 'knife' && brush.sc
 function dip(paint) { finishStroke(); brush.paint = paint; brush.dose = 1;   // dose: fresh paint to stir into the palette
   brush.left = SETTINGS.paintLasts; brush.streaks = brush.scraped = null; brush.picked = false; }
 
+/* Each stroke has a number. The first time it covers another colour, that colour is remembered
+   underneath, ready to be scratched back into view. */
+let strokeNo = 0;
+function nextStroke() {
+  if (++strokeNo > 255) { strokeNo = 1; for (const t of [painting, palette]) (t === surf ? layer : t.layer).stamp.fill(0); }
+}
+function bury(i, had, r, g, b) {
+  const { p, u, stamp } = layer, q = i * 3, o = i * 4;
+  stamp[i] = strokeNo;
+  if (had < 0.3) { u[o + 3] = 0; return; }
+  const from = Math.abs(p[q] - r) + Math.abs(p[q + 1] - g) + Math.abs(p[q + 2] - b);
+  if (from < 70) return;                                                 // more of the same colour
+  // A second coat over a half-mixed first one: the clean colour below both is the one to keep.
+  if (u[o + 3] && from < 0.8 * (Math.abs(u[o] - r) + Math.abs(u[o + 1] - g) + Math.abs(u[o + 2] - b))) return;
+  u[o] = p[q]; u[o + 1] = p[q + 1]; u[o + 2] = p[q + 2]; u[o + 3] = 255;
+}
+
 function newStroke(x, y, press) {      // x and y are in surface pixels from here on
-  const rgb = paints() || brush.tool !== 'knife' && brush.paint ? brush.paint.rgb : [128, 128, 128], kind = TOOLS[brush.tool].kind, row = Math.random() * 256 | 0, width = brushWidth();
+  const rgb = paints() || brush.tool !== 'knife' && brush.paint ? brush.paint.rgb : [128, 128, 128], kind = TOOLS[brush.tool].kind, row = Math.random() * 256 | 0, width = brushWidth() / (surf === painting ? view.k : 1);
+  nextStroke();
   const s = {
     x, y, px: x, py: y, mx: x, my: y, raw: null, len: 0, dir: null, press, begun: false,
     half: width / 2 * S,
@@ -468,7 +598,8 @@ function newStroke(x, y, press) {      // x and y are in surface pixels from her
   s.base = s.col.slice();
   if (s.blends) s.gap = Math.max(S, s.half * 0.17);      // a soft brush needs fewer presses
   if (kind === 6) s.gap = Math.max(S, s.half * 0.28);
-  if (kind > 6) s.gap = Math.max(S, waxDepth(s) * (kind === 7 ? 0.2 : 0.5));
+  if (kind === 9) s.gap = Math.max(0.6 * S, s.half * 0.35);
+  if (isWax(kind)) s.gap = Math.max(S, waxDepth(s) * (kind === 7 ? 0.2 : 0.5));
   if (kind === 2) s.gap = SETTINGS.spacing * S * Math.max(0.8, width / 60);
   if (kind === 3) s.gap = SETTINGS.spacing * S * Math.max(0.9, width / 42);
   return s;
@@ -501,9 +632,10 @@ function bristles(s) {
 function dab(s, x, y) {
   if (s.blends) { blendDab(s, x, y); return; }
   if (s.kind === 6) { oilDab(s, x, y); return; }
-  if (s.kind > 6) { waxDab(s, x, y); return; }
+  if (isWax(s.kind)) { waxDab(s, x, y); return; }
+  if (s.kind === 9) { scratchDab(s, x, y); return; }
   bristles(s);
-  const { w: W, h: H, z, a, p, m: matt } = layer, { rag, hair: hairs, col, base, kind, tine } = s;
+  const { w: W, h: H, z, a, p, m: matt, stamp } = layer, { rag, hair: hairs, col, base, kind, tine } = s;
   const round = kind === 1, fan = kind === 2, knife = kind === 3;
   const R = Math.max(1.2 * Math.sqrt(S), s.half * (round || knife ? 1 : s.wide) * s.press * s.taper);
   const T = round ? R * 0.95 : Math.max(2.2, R * (fan ? 0.09 : knife ? 0.13 : 0.2));
@@ -594,6 +726,7 @@ function dab(s, x, y) {
         Math.max(had > 0.3 ? 0.4 * wet : wet, smear * 0.4), odd = (px + py) & 1;
       const take = odd && had > 0.02 ? Math.min(0.5, (0.008 + smear * (slab && !stirring ? 0.02 : 0.06)) * rate * pull) : 0;
       const feed = odd ? Math.min(0.5, 0.008 * load * rate * top) : 0;                   // paint in the brush tops the bristles up
+      if (stamp[i] !== strokeNo && (wet > 0.3 || had < 0.02)) bury(i, had, col[j * 3], col[j * 3 + 1], col[j * 3 + 2]);
       const q = i * 3, o = j * 3, m0 = col[o], m1 = col[o + 1], m2 = col[o + 2];
       if (had < 0.02) { p[q] = m0; p[q + 1] = m1; p[q + 2] = m2; }
       else {
@@ -617,6 +750,7 @@ function scrape(s, i, av, foot, hair, j) {
   a[i] = had + (stain - had) * foot * 0.5;
   z[i] *= 1 - foot * 0.45;
   if (a[i] < 0.012) a[i] = z[i] = 0;
+  if (a[i] < 0.3) layer.u[i * 4 + 3] = 0;
   const got = was - a[i] * z[i], o = j * 4, q = i * 3, p = layer.p;
   if (got > 0) { s.got[o] += p[q] * got; s.got[o + 1] += p[q + 1] * got; s.got[o + 2] += p[q + 2] * got; s.got[o + 3] += got; }
 }
@@ -645,7 +779,7 @@ let sideDir = 0;                       // which way the stick on its side was la
 function waxDab(s, x, y) {
   bristles(s);
   if (!weave) makeWeave();
-  const { w: W, h: H, z, a, p, m: matt } = layer, { hair: hairs, col, base } = s, side = s.kind === 8;
+  const { w: W, h: H, z, a, p, m: matt, stamp } = layer, { hair: hairs, col, base } = s, side = s.kind === 8;
   const hard = clamp(s.press, 0.6, 1.15), R = Math.max(1.3 * S, s.half * (side ? 1 : 0.7 + 0.3 * hard)), T = side ? waxDepth(s) : R;
   const c = Math.cos(s.dir), n = Math.sin(s.dir);
   if (side) sideDir = s.dir;
@@ -685,6 +819,7 @@ function waxDab(s, x, y) {
       if (touch <= 0) continue;
       const put = 1 - Math.exp(-rate * touch), cover = had + (1 - had) * put;
       if (cover < 0.004) continue;
+      if (stamp[i] !== strokeNo) bury(i, had, col[o], col[o + 1], col[o + 2]);
       if (had < 0.02) { p[q] = col[o]; p[q + 1] = col[o + 1]; p[q + 2] = col[o + 2]; }
       else {
         const r0 = Math.max(3, p[q]), g0 = Math.max(3, p[q + 1]), b0 = Math.max(3, p[q + 2]), dither = sand - 0.5;
@@ -704,6 +839,33 @@ function waxDab(s, x, y) {
       if (full > z[i]) z[i] += (full - z[i]) * put * 0.7;        // each pass adds to the last, up to a point
       else z[i] += (Math.max(full, z[i] * 0.88) - z[i]) * put * 0.4;
     }
+  }
+}
+
+/* The scratcher: cuts through the top colour to the one under it, or to the paper if there is only one.
+   A stroke goes down one layer; going over the line again goes down to the paper. */
+function scratchDab(s, x, y) {
+  const { w: W, h: H, z, a, p, m, u, stamp, dry } = layer, R = Math.max(1.5 * S / view.k ** 0.5, s.half * s.press), out = R * 1.45;
+  const x0 = Math.max(0, Math.floor(x - out)), x1 = Math.min(W - 1, Math.ceil(x + out));
+  const y0 = Math.max(0, Math.floor(y - out)), y1 = Math.min(H - 1, Math.ceil(y + out));
+  if (x0 > x1 || y0 > y1) return;
+  remember(x0, y0, x1, y1);
+  markDirty(x0, y0, x1, y1);
+  for (let py = y0; py <= y1; py++) for (let px = x0; px <= x1; px++) {
+    const i = py * W + px, d = Math.hypot(px - x, py - y) / R + (noise(px / S / 1.5, py / S / 1.5) - 0.5) * 0.3;
+    if (a[i] <= 0) { if (dry && d < 1 && dry.a[i] > 100) s.onDry = true; continue; }
+    if (stamp[i] === strokeNo) continue;
+    if (d < 1) {
+      s.wetted = true;
+      const o = i * 4, q = i * 3;
+      if (u[o + 3]) {
+        p[q] = u[o]; p[q + 1] = u[o + 1]; p[q + 2] = u[o + 2]; u[o + 3] = 0;
+        z[i] = Math.min(z[i] * 0.35, 0.3); stamp[i] = strokeNo;
+      } else {
+        a[i] = Math.min(a[i], clamp((d - 0.75) * 4, 0, 1)); z[i] *= 0.5;
+        if (a[i] <= 0.01) { a[i] = z[i] = m[i] = 0; }
+      }
+    } else if (d < 1.4 && z[i] < 1.5) z[i] += (1.4 - d) * 0.12;            // wax curls up beside the scratch
   }
 }
 
@@ -905,6 +1067,7 @@ function beginStroke(e) {
   step = new Map();
   stroke = newStroke(e.x * S, e.y * S, e.p);
   if (surf === painting && paints() && brush.paint.own) keepColour(brush.paint);
+  stroke.before = { scraped: brush.scraped, left: brush.left, dose: brush.dose, loaded: brush.loaded };
   stroke.raw = { x: stroke.x, y: stroke.y };
   stroke.hx = stroke.x; stroke.hy = stroke.y;
 }
@@ -961,7 +1124,8 @@ function catchUp() {                   // pointer has paused: bring the paint ri
 const clean9 = s => s.clean.every(v => v);          // the blender never touched wet paint
 function endStroke() {
   const s = stroke;
-  if (!s.begun && s.kind > 6) {        // a click with a pastel: one firm press
+  if (!s.begun && s.kind === 9) { s.dir = 0; dab(s, s.raw.x, s.raw.y); }
+  else if (!s.begun && isWax(s.kind)) {        // a click with a pastel: one firm press
     s.dir = s.kind === 8 ? sideDir : 0;
     s.moved = 1.2 * waxDepth(s) / s.gap;
     dab(s, s.raw.x, s.raw.y);
@@ -977,10 +1141,11 @@ function endStroke() {
     }
     brush.left = Math.max(0, brush.left - 63);
   } else {
+    if (s.kind === 9 && !s.wetted && s.onDry) say('That layer is dry. Only fresh pastel scratches off');
     if (s.blends && surf === painting && clean9(s) && layer.dry && colourAt(s.mx, s.my, s.half * 0.5)) say('That paint is dry. Only wet paint blends');
     catchUp();
     if (s.kind === 1 || s.kind === 2) flick(s);
-    else if (s.kind > 6) { s.end = 1; s.moved = 0.45 * waxDepth(s) / s.gap; dab(s, s.mx, s.my); }
+    else if (isWax(s.kind)) { s.end = 1; s.moved = 0.45 * waxDepth(s) / s.gap; dab(s, s.mx, s.my); }
     else if (s.kind < 4 && !s.scrapes) {
       s.end = s.kind === 3 ? 0.65 : 0.35;    // a little ridge where the brush lifts off
       dab(s, s.mx, s.my); dab(s, s.mx, s.my);
@@ -1035,16 +1200,113 @@ function finishStroke() {              // settle everything before undo, wipe, s
 /* =====================================================================
    POINTER INPUT: mouse, finger and pencil
    ===================================================================== */
+/* The view: how far the painting is zoomed in, and where its corner sits on the screen.
+   The brush keeps its size on the screen, so zooming in gives finer marks. */
+const view = { k: 1, x: 0, y: 0 };
+function setView(k, x, y) {
+  k = clamp(k, 1, SETTINGS.maxZoom);
+  if (k < 1.03) k = 1;
+  view.k = k; view.x = clamp(x, innerWidth * (1 - k), 0); view.y = clamp(y, innerHeight * (1 - k), 0);
+  painting.canvas.style.transform = k === 1 ? '' : `translate(${view.x}px,${view.y}px) scale(${k})`;
+  const b = $('zoom'), far = k > 1;
+  b.classList.toggle('far', far);
+  b.querySelector('b').textContent = far ? k.toFixed(1).replace('.0', '') + '×' : '';
+  const label = far ? `Zoomed in ${Math.round(k * 100)}%. Show the whole painting` : 'Zoom in';
+  b.setAttribute('aria-label', label); b.title = label + (far ? ' (0)' : ' (+), or pinch with two fingers');
+}
+function zoomAt(k, x, y) {                       // keep the point under x, y where it is
+  k = clamp(k, 1, SETTINGS.maxZoom);
+  setView(k, x - (x - view.x) * k / view.k, y - (y - view.y) * k / view.k);
+}
+const zoomStep = by => { finishStroke(); zoomAt(view.k * by, innerWidth / 2, innerHeight / 2); };
+
+// Two fingers move and zoom the painting. If the first had only just touched down, its mark is taken back.
+const fingers = new Map();
+let pinch = null, downAt = 0, spaceHeld = false;
+function fingerDown(e) {
+  if (e.pointerType !== 'touch') return false;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch) return true;
+  if (fingers.size < 2) return false;
+  if (pointer.id !== null) {
+    if (!fingers.has(pointer.id) || performance.now() - downAt > 350) return true;      // a resting palm changes nothing
+    cancelStroke();
+  }
+  startPinch([...fingers.keys()].slice(-2));
+  return true;
+}
+function startPinch(ids) {
+  const [a, b] = ids.map(id => fingers.get(id));
+  pointer.inside = false;
+  pinch = { ids, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), k: view.k, vx: view.x, vy: view.y };
+}
+function movePinch() {
+  const [a, b] = pinch.ids.map(id => fingers.get(id)), x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
+  const k = clamp(pinch.k * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, 1, SETTINGS.maxZoom);
+  setView(k, x - (pinch.x - pinch.vx) * k / pinch.k, y - (pinch.y - pinch.vy) * k / pinch.k);
+}
+function cancelStroke() {
+  queue.length = 0;
+  if (stroke && step) {
+    for (const [key, t] of step) {
+      const tx = key % 1024, ty = key / 1024 | 0;
+      putTile(tx, ty, t.wet);
+      if ('dry' in t) putTile(tx, ty, t.dry, layer.dry);
+    }
+    Object.assign(brush, stroke.before);
+  }
+  stroke = step = null; draft = null; showDraft();
+  pointer.id = null;
+  document.body.classList.remove('painting');
+}
+
+/* Laying tape: drag a line. It snaps when it is nearly straight up or across. */
+let draft = null;
+function stripOf(d) {                              // from where the drag began to where it is, in CSS pixels on the surface
+  let x = d.x1 - d.x0, y = d.y1 - d.y0;
+  if (Math.abs(y) < Math.abs(x) * 0.06) y = 0; else if (Math.abs(x) < Math.abs(y) * 0.06) x = 0;
+  return { x0: d.x0, y0: d.y0, len: Math.hypot(x, y), angle: Math.atan2(y, x), w: d.w };
+}
+function placeStrip(el, t) {
+  el.style.cssText = `width:${t.len * view.k}px;height:${t.w * view.k}px;transform:translate(${view.x + t.x0 * view.k}px,${view.y + (t.y0 - t.w / 2) * view.k}px) rotate(${t.angle}rad);transform-origin:0 50%`;
+}
+function showDraft() { $('ghost').hidden = !draft; if (draft) placeStrip($('ghost'), stripOf(draft)); }
+function dropTape() {
+  const t = draft && stripOf(draft);
+  draft = null; showDraft();
+  if (!t || t.len < 12) { if (t) say('Drag a line to lay the tape'); return; }
+  const c = Math.cos(t.angle), n = Math.sin(t.angle);
+  layTape({ x0: t.x0 * S, y0: t.y0 * S, x1: (t.x0 + c * t.len) * S, y1: (t.y0 + n * t.len) * S, len: t.len * S, w: t.w * S, c, n, seed: Math.random() * 200 });
+}
+function flyOff(t) {                             // the strip lifts away
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const el = document.createElement('div');
+  el.className = 'strip';
+  placeStrip(el, { x0: t.x0 / S, y0: t.y0 / S, len: t.len / S, w: t.w / S, angle: Math.atan2(t.n, t.c) });
+  document.body.append(el);
+  const at = el.style.transform;
+  el.animate([{ transform: at, opacity: 1 }, { transform: at + ' translateY(-40px) rotate(-7deg)', opacity: 0 }], { duration: 480, easing: 'ease-in' }).onfinish = () => el.remove();
+}
+
 const pointer = { id: null, x: -999, y: -999, type: 'mouse', inside: false };
 
 function point(e, kind, t) {
   const pen = e.pointerType === 'pen' && e.pressure > 0;
-  return { kind, on: t, x: e.clientX - t.ox, y: e.clientY - t.oy, p: pen ? clamp(0.6 + 0.65 * e.pressure, 0.6, 1.15) : 1 };
+  return { kind, on: t, x: (e.clientX - t.ox) / t.k, y: (e.clientY - t.oy) / t.k, p: pen ? clamp(0.6 + 0.65 * e.pressure, 0.6, 1.15) : 1 };
 }
 for (const t of [painting, palette]) {
   const el = t.canvas;
   el.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || pointer.id !== null) return;
+    if (t === painting) {
+      $('papers').hidden = true; $('paper').setAttribute('aria-expanded', false);
+      if (fingerDown(e)) { e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch (_) {} return; }
+      if (pointer.id === null && !pinch && (e.button === 1 || (e.button === 0 && spaceHeld))) {      // drag the painting about
+        e.preventDefault(); el.setPointerCapture(e.pointerId);
+        pinch = { pan: e.pointerId, x: e.clientX - view.x, y: e.clientY - view.y };
+        return;
+      }
+    }
+    if (e.button !== 0 || pointer.id !== null || pinch) return;
     e.preventDefault();
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     track(e);
@@ -1053,25 +1315,40 @@ for (const t of [painting, palette]) {
       if (rgb) { setOwn(rgb, 'your mix'); brush.dose = 0.15; }
     }
     if (!canWork() && brush.tool !== 'picker') { say(medium === 'pastels' ? 'Pick a pastel from the box first' : 'Pick a paint from the tin first'); return; }
-    pointer.id = e.pointerId;
+    pointer.id = e.pointerId; downAt = performance.now();
     const box = el.getBoundingClientRect();
-    t.ox = box.left; t.oy = box.top;
+    t.ox = box.left; t.oy = box.top; t.k = t === painting ? view.k : 1;
     try { el.setPointerCapture(e.pointerId); } catch (_) {}
     document.body.classList.add('painting');
     if (brush.tool === 'picker') return;
+    if (brush.tool === 'tape') {
+      if (t !== painting) return;
+      const q = point(e, '', t); draft = { x0: q.x, y0: q.y, x1: q.x, y1: q.y, w: brushWidth() / view.k }; showDraft();
+      return;
+    }
     queue.push(point(e, 'down', t)); quiet = 0;
   });
   el.addEventListener('pointermove', e => {
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch) {
+      if (pinch.pan === e.pointerId) setView(view.k, e.clientX - pinch.x, e.clientY - pinch.y);
+      else if (pinch.ids && pinch.ids.includes(e.pointerId)) movePinch();
+      return;
+    }
     if (e.pointerId !== pointer.id || brush.tool === 'picker') return;
+    if (brush.tool === 'tape') { if (draft) { const q = point(e, '', t); draft.x1 = q.x; draft.y1 = q.y; showDraft(); } return; }
     const all = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const c of all.length ? all : [e]) queue.push(point(c, 'move', t));
     quiet = 0;
   });
   const lift = e => {
+    fingers.delete(e.pointerId);
+    if (pinch && (pinch.pan === e.pointerId || (pinch.ids && pinch.ids.includes(e.pointerId)))) { pinch = null; pointer.inside = false; return; }
     if (e.pointerId !== pointer.id) return;
     pointer.id = null;
     document.body.classList.remove('painting');
     if (brush.tool === 'picker') { if (e.type === 'pointerup') takeColour(); }
+    else if (brush.tool === 'tape') { if (e.type !== 'pointerup') draft = null; dropTape(); }
     else {
       if (e.type === 'pointerup') queue.push(point({ clientX: e.clientX, clientY: e.clientY, pointerType: 'end' }, 'move', t));
       queue.push({ kind: 'up' });
@@ -1088,7 +1365,8 @@ function colourUnderPointer() {
   if (!over) return null;
   const was = surf, box = over.getBoundingClientRect();
   use(over === palette.canvas ? palette : painting);
-  const rgb = colourAt((pointer.x - box.left) * S, (pointer.y - box.top) * S, 3 * S);
+  const k = surf === painting ? view.k : 1;
+  const rgb = colourAt((pointer.x - box.left) / k * S, (pointer.y - box.top) / k * S, 3 * S / k);
   use(was);
   return rgb;
 }
@@ -1102,7 +1380,7 @@ function takeColour() {
 function track(e) {
   if (pointer.id !== null && e.pointerId !== pointer.id) return;
   pointer.x = e.clientX; pointer.y = e.clientY; pointer.type = e.pointerType;
-  pointer.inside = pointer.id !== null || !(e.target.closest && e.target.closest('.toolbar, .tools button, .medium, .palette header, .mixes'));
+  pointer.inside = pointer.id !== null || !(e.target.closest && e.target.closest('.toolbar, .tools button, .medium, .side, .palette header, .mixes'));
 }
 addEventListener('pointermove', track);
 addEventListener('pointerdown', track);
@@ -1120,9 +1398,9 @@ brushImage.src = 'assets/brush.webp';
 let dipAt = -1e9;
 
 function drawBrush() {
-  if (!holding() || brush.tool === 'picker') return;
+  if (!holding() || brush.tool === 'picker' || brush.tool === 'tape') return;
   brushArt.style.transform = '';
-  if (lays(brush.tool) && medium === 'pastels' || brush.tool === 'blender' && medium === 'pastels') { drawPastelCursor(); return; }
+  if (lays(brush.tool) && medium === 'pastels' || brush.tool === 'blender' && medium === 'pastels' || brush.tool === 'scratch') { drawPastelCursor(); return; }
   if (!brushImage.naturalWidth) return;
   const iw = brushImage.naturalWidth, ih = brushImage.naturalHeight, f = brush.size * phoneFactor() / 34;
   const w = Math.max(150, 300 * (f < 1 ? Math.sqrt(f) : Math.pow(f, 0.4))), h = w * ih / iw, tool = brush.tool;
@@ -1192,8 +1470,22 @@ function drawStump(c, wide, long) {
   c.fillStyle = g; c.fillRect(neck, -h, -neck + h, wide);
   c.restore();
 }
+// A wooden handle with a steel point.
+function drawStylus(c, wide, long) {
+  const h = wide / 2, neck = -wide * 2.6;
+  c.shadowColor = 'rgba(40,32,24,.36)'; c.shadowBlur = wide * 0.35 + 4; c.shadowOffsetX = wide * 0.16 + 2; c.shadowOffsetY = wide * 0.3 + 4;
+  round3(c, wide, [[0, '#8a5a2c'], [.2, '#d9a566'], [.36, '#f6d9a8'], [.6, '#c98f4e'], [1, '#6e4420']]);
+  c.beginPath(); c.moveTo(-long + h, -h * 0.8); c.quadraticCurveTo(-long * 0.55, -h * 1.15, neck, -h * 0.62); c.lineTo(neck, h * 0.62); c.quadraticCurveTo(-long * 0.55, h * 1.15, -long + h, h * 0.8); c.quadraticCurveTo(-long - h * 0.4, 0, -long + h, -h * 0.8); c.closePath(); c.fill();
+  round3(c, wide * 0.8, [[0, '#6f767c'], [.3, '#f4f7f8'], [.55, '#b3bac0'], [1, '#5b6268']]);
+  c.beginPath(); c.moveTo(neck - wide * 0.7, -h * 0.68); c.lineTo(neck + wide * 0.4, -h * 0.5); c.lineTo(0, -0.6); c.lineTo(0, 0.6); c.lineTo(neck + wide * 0.4, h * 0.5); c.lineTo(neck - wide * 0.7, h * 0.68); c.closePath(); c.fill();
+  c.shadowColor = 'transparent';
+}
 function drawPastelCursor() {
   const c = brushArt.getContext('2d'), wide = brushWidth(), side = brush.tool === 'side', stump = brush.tool === 'blender';
+  if (brush.tool === 'scratch') {
+    brushArt.width = brushArt.height = 640; brushArt.style.cssText = 'width:320px;height:320px;left:-160px;top:-160px';
+    c.scale(2, 2); c.translate(160, 160); c.rotate(-0.62); drawStylus(c, 11, 145); return;
+  }
   const body = stump ? clamp(wide * 0.6, 12, 34) : Math.max(7, wide), long = side ? wide : clamp(body * 6, 110, 260);
   const half = Math.ceil(side ? wide / 2 + 20 : long + body + 20), k = half > 200 ? 1.5 : 2;
   brushArt.width = brushArt.height = half * 2 * k;
@@ -1276,6 +1568,7 @@ function drawShelf() {
     c.scale(2, 2);
     if (tool === 'picker') { standDropper(c); continue; }
     if (tool === 'oil') { standBottle(c); continue; }
+    if (tool === 'scratch') { c.translate(55, 36); c.rotate(-Math.PI / 2); drawStylus(c, 19, 290); continue; }
     if (tool === 'stick' || tool === 'side' || tool === 'stump') {
       c.translate(55, tool === 'side' ? 40 : 30); c.rotate(-Math.PI / 2);
       if (tool === 'side') { c.translate(-110, 0); drawBar(c, 230, 34, lastColour.side); }
@@ -1341,11 +1634,11 @@ function standPalette(c) {
 const ring = $('ring');
 function moveBrush(now) {
   const picking = brush.tool === 'picker', near = pointer.inside || !!stroke;
-  const show = holding() && !picking && near;
+  const taping = brush.tool === 'tape', show = holding() && !picking && !taping && near && !pinch;
   brushBox.classList.toggle('on', show);
   ring.classList.toggle('on', picking && near);
-  document.body.classList.toggle('holding', holding() && !picking);
-  document.body.classList.toggle('picking', picking);
+  document.body.classList.toggle('holding', holding() && !picking && !taping);
+  document.body.classList.toggle('picking', picking || taping);
   if (picking && near) {
     const rgb = colourUnderPointer();
     ring.style.transform = `translate3d(${pointer.x}px,${pointer.y}px,0)`;
@@ -1354,7 +1647,7 @@ function moveBrush(now) {
   }
   if (!show) return;
   const busy = stroke && stroke.begun;
-  const x = busy ? stroke.hx / S + surf.ox : pointer.x, y = busy ? stroke.hy / S + surf.oy : pointer.y;
+  const x = busy ? stroke.hx / S * surf.k + surf.ox : pointer.x, y = busy ? stroke.hy / S * surf.k + surf.oy : pointer.y;
   if (brush.tool === 'side') brushArt.style.transform = `rotate(${busy ? stroke.dir : sideDir}rad)`;
   const sink = Math.sin(clamp((now - dipAt) / 260, 0, 1) * Math.PI) * 9;
   brushBox.style.transform = `translate3d(${x}px,${y + sink}px,0)`;
@@ -1460,7 +1753,7 @@ function togglePalette(open = $('palette').hidden) {
 function cleanPalette() {
   finishStroke();
   use(palette);
-  layer.z.fill(0); layer.a.fill(0); layer.p.fill(0); layer.m.fill(0);
+  layer.z.fill(0); layer.a.fill(0); layer.p.fill(0); layer.m.fill(0); layer.u.fill(0);
   markDirty(0, 0, layer.w, layer.h);
   use(painting);
 }
@@ -1481,6 +1774,8 @@ function updateStatus(now) {
   const wax = medium === 'pastels';
   let text = wax ? 'Pick a pastel from the box' : 'Pick a paint from the tin';
   if (brush.tool === 'blender') text = wax ? 'Smudging with a paper stump' : brush.picked ? 'Your mix is ready to paint with' : 'Blending wet paint';
+  else if (brush.tool === 'scratch') text = 'Scratching back a layer';
+  else if (brush.tool === 'tape') text = 'Drag to lay tape';
   else if (brush.tool === 'oil') text = 'Smoothing with linseed oil';
   else if (brush.tool === 'picker') text = 'Tap a colour to pick it up';
   else if (brush.tool === 'knife') text = brush.loaded ? 'Spreading ' + brush.paint.name : wax ? 'Scraping off pastel' : 'Scraping off wet paint';
@@ -1497,6 +1792,8 @@ function updateStatus(now) {
   }
 }
 function updateButtons() {
+  $('peel').hidden = !tapes.length;
+  $('tape').setAttribute('aria-pressed', brush.tool === 'tape');
   $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length;
   $('down').disabled = !holding();
   for (const b of toolButtons) b.setAttribute('aria-pressed', b.dataset.tool === brush.tool);
@@ -1515,7 +1812,7 @@ function save() {
   const dry = layer.dry;
   for (let y = 0, i = 0; y < layer.h; y++) for (let x = 0; x < layer.w; x++, i++) if (layer.a[i] > 0.01 || (dry && dry.a[i] > 2)) { if (x >= w) w = x + 1; if (y >= h) h = y + 1; }
   const out = document.createElement('canvas'); out.width = w; out.height = h;
-  const c = out.getContext('2d'); c.fillStyle = `rgb(${ground.ground})`; c.fillRect(0, 0, w, h); c.drawImage(canvas, 0, 0);
+  const c = out.getContext('2d'); c.fillStyle = `rgb(${sheet().ground})`; c.fillRect(0, 0, w, h); c.drawImage(canvas, 0, 0);
   out.toBlob(blob => {
     if (!blob) { say('The painting could not be saved'); return; }
     const link = document.createElement('a'), d = new Date(), two = n => String(n).padStart(2, '0');
@@ -1553,10 +1850,47 @@ $('save').addEventListener('click', save);
 $('down').addEventListener('click', putDown);
 $('size').addEventListener('input', e => setSize(+e.target.value));
 for (const b of document.querySelectorAll('[data-set]')) b.addEventListener('click', () => setMedium(b.dataset.set));
-const KEYS = { t: 'stick', s: 'side', f: 'flat', r: 'round', g: 'fan', k: 'knife', o: 'oil', i: 'picker' };
+/* ---------- paper, tape and zoom ---------- */
+function setPaper(name) {
+  finishStroke();
+  paper = PAPERS.find(p => p.name === name) || PAPERS[0];
+  for (const b of $('papers').children) b.setAttribute('aria-pressed', b.dataset.paper === paper.name);
+  try { localStorage.setItem('paint-paper', paper.name); } catch (_) {}
+  if (layer) markDirty(0, 0, layer.w - 1, layer.h - 1);
+}
+function openPapers(open = $('papers').hidden) { $('papers').hidden = !open; $('paper').setAttribute('aria-expanded', open); }
+for (const p of PAPERS) {
+  const b = document.createElement('button'), label = p.name[0].toUpperCase() + p.name.slice(1) + ' paper';
+  b.type = 'button'; b.dataset.paper = p.name; b.title = label; b.setAttribute('aria-label', label);
+  b.style.background = p.ground ? `rgb(${p.ground})` : 'var(--surface)';
+  b.addEventListener('click', () => { setPaper(p.name); openPapers(false); say(label); });
+  $('papers').append(b);
+}
+{ let was = 'plain'; try { was = localStorage.getItem('paint-paper') || was; } catch (_) {} setPaper(was); }
+$('paper').addEventListener('click', () => openPapers());
+function toggleTape() { setTool(brush.tool === 'tape' ? lastTool : 'tape'); }
+$('tape').addEventListener('click', toggleTape);
+$('peel').addEventListener('click', peelTape);
+$('zoom').addEventListener('click', () => view.k > 1 ? setView(1, 0, 0) : zoomStep(2));
+addEventListener('wheel', e => {
+  const over = e.target === painting.canvas, zooms = e.ctrlKey || e.metaKey;
+  if (over || zooms) e.preventDefault();
+  if (!over || stroke || pinch || pointer.id !== null) return;
+  if (zooms) zoomAt(view.k * Math.exp(-clamp(e.deltaY, -60, 60) * 0.01), e.clientX, e.clientY);
+  else if (view.k > 1) setView(view.k, view.x - e.deltaX, view.y - e.deltaY);
+}, { passive: false });
+addEventListener('keyup', e => { if (e.key === ' ') spaceHeld = false; });
+addEventListener('blur', () => { spaceHeld = false; });
+
+const KEYS = { x: 'scratch', t: 'stick', s: 'side', f: 'flat', r: 'round', g: 'fan', k: 'knife', o: 'oil', i: 'picker' };
 addEventListener('keydown', e => {
   const cmd = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-  if (e.key === 'Escape') putDown();
+  if (e.key === 'Escape') { openPapers(false); putDown(); }
+  else if (e.key === ' ' && document.activeElement === document.body) { e.preventDefault(); spaceHeld = true; }
+  else if (!cmd && (k === '+' || k === '=')) zoomStep(1.5);
+  else if (!cmd && k === '-') zoomStep(1 / 1.5);
+  else if (!cmd && k === '0') setView(1, 0, 0);
+  else if (!cmd && !e.altKey && k === 'a') toggleTape();
   else if (cmd && k === 'z') { e.preventDefault(); e.shiftKey ? travel(redoStack, undoStack) : travel(undoStack, redoStack); }
   else if (cmd && k === 'y') { e.preventDefault(); travel(redoStack, undoStack); }
   else if (cmd && k === 's') { e.preventDefault(); save(); }
@@ -1567,7 +1901,7 @@ addEventListener('keydown', e => {
   else if (!cmd && !e.altKey && k === 'd') setTheme(!isDark());
   else if (!cmd && (k === '[' || k === ']')) setSize(brush.size + (k === ']' ? 4 : -4));
 });
-addEventListener('resize', () => { finishStroke(); fitSurface(); setSize(brush.size); });
+addEventListener('resize', () => { finishStroke(); fitSurface(); setSize(brush.size); setView(view.k, view.x, view.y); });
 
 /* ---------- once per frame ---------- */
 function frame(now) {

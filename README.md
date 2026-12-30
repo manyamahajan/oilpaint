@@ -36,3 +36,10 @@ pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 | `Ctrl/Cmd + Z` | Undo |
 | `Ctrl/Cmd + Shift + Z` or `Ctrl + Y` | Redo |
 | `Ctrl/Cmd + S` | Save as PNG |
+
+## Scratch, paper, tape and zoom
+
+- **Scratch** (`X`, oil pastels): cuts through the top colour to the one below. Going over the line again reaches the paper.
+- **Paper**: plain, cream, kraft, blue, grey or black. It can be changed at any time and is saved with the picture.
+- **Masking tape** (`A`): drag to lay a strip, paint over it, then press *Peel off tape*.
+- **Zoom**: pinch with two fingers, use the magnifier, Ctrl/Cmd + scroll, or `+` `-` `0`. Hold Space and drag to move around. `maxZoom` in `SETTINGS` sets the limit.

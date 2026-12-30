@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 21c5-9 14-13 24-12-2 9-12 15-24 12z' fill='%231c3fae'/%3E%3C/svg%3E">
 <script>try { if (localStorage.getItem('paint-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (_) {}</script>
-<link rel="stylesheet" href="style.css?v=5a943de5">
+<link rel="stylesheet" href="style.css?v=9dfce7f4">
 </head>
 <body>
 <canvas id="surface" role="img" aria-label="Painting surface. Pick a paint, then drag to paint."></canvas>
@@ -38,6 +38,15 @@
 <div class="medium" role="group" aria-label="Paint with">
   <button type="button" data-set="oils" aria-pressed="true" title="Oil paints (P)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.500 3.500 11 13M13.200 14.200 9.800 10.800 20.500 3.500z"/><path class="fill" d="M9.200 12.300c-3.200-.4-4.700 1.700-4.900 4.200-.1 1.400-.8 2.300-1.800 2.900 3.700 1.300 9.400.6 9.300-4.500z"/></svg><span>Oil paints</span></button>
   <button type="button" data-set="pastels" aria-pressed="false" title="Oil pastels (P)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8.300 11.300 8.200-8.200 4.400 4.400-8.200 8.200z"/><path class="fill" d="m8.300 11.300 4.400 4.400-3.300 2.200-3.300-3.300z"/><path d="M3 21c2.500-1.600 4 .9 6.500-.2s3.500-1.300 6 .2"/></svg><span>Oil pastels</span></button>
+  <div class="extras">
+    <button type="button" id="paper" aria-label="Paper colour" title="Paper colour" aria-expanded="false" aria-controls="papers"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.500h8.500L19 8v12.500H6z"/><path d="M14.500 3.500V8H19"/></svg></button>
+    <button type="button" id="tape" aria-label="Masking tape: drag to lay a strip" title="Masking tape: drag to lay a strip (A)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.500" cy="11" r="7.500"/><circle cx="10.500" cy="11" r="3.200"/><path d="M10.500 18.500h10l-1.200-1.600 1.200-1.600h-4"/></svg></button>
+    <button type="button" id="zoom" aria-label="Zoom in" title="Zoom in (+), or pinch with two fingers"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5 5M10.500 7.800v5.400M7.800 10.500h5.400"/></svg><b></b></button>
+  </div>
+</div>
+<div class="side">
+  <button type="button" id="peel" title="Peel off all the tape" hidden>Peel off tape</button>
+  <div id="papers" role="group" aria-label="Paper colour" hidden></div>
 </div>
 
 <div class="desk">
@@ -57,6 +66,7 @@
   <button type="button" data-tool="knife" aria-label="Palette knife: scrapes paint off. Pick a colour to spread it. Press again to wipe the knife clean" title="Palette knife: scrapes paint off. Pick a colour to spread it. Press again to wipe the knife clean (K)" aria-pressed="false"><i class="art"><canvas data-art="knife"></canvas></i><span>Knife</span></button>
   <button type="button" data-only="oils" data-tool="blender" aria-label="Blender brush: mixes wet paint" title="Blender brush: mixes wet paint (B)" aria-pressed="false"><i class="art"><canvas data-art="blender"></canvas></i><span>Blender</span></button>
   <button type="button" data-only="oils" data-tool="oil" aria-label="Linseed oil: smooths out brush marks" title="Linseed oil: smooths out brush marks (O)" aria-pressed="false"><i class="art"><canvas data-art="oil"></canvas></i><span>Oil</span></button>
+  <button type="button" data-only="pastels" data-tool="scratch" aria-label="Scratcher: scratches back to the colour below" title="Scratcher: scratches back to the colour below (X)" aria-pressed="false"><i class="art"><canvas data-art="scratch"></canvas></i><span>Scratch</span></button>
   <button type="button" data-tool="picker" aria-label="Eyedropper: pick up a colour from the painting" title="Eyedropper: pick up a colour from the painting (I)" aria-pressed="false"><i class="art"><canvas data-art="picker"></canvas></i><span>Pick</span></button>
   <button type="button" data-only="oils" id="showPalette" aria-label="Mixing palette" title="Mixing palette (M)" aria-pressed="false"><i class="art"><canvas data-art="palette"></canvas></i><span>Palette</span></button>
 </div>
@@ -67,8 +77,9 @@
 <div id="brush" aria-hidden="true"><canvas id="brushArt"></canvas></div>
 
 <div id="ring" aria-hidden="true"></div>
+<div id="ghost" class="strip" aria-hidden="true" hidden></div>
 
 <noscript>This painting app needs JavaScript.</noscript>
-<script src="paint.js?v=5a943de5"></script>
+<script src="paint.js?v=9dfce7f4"></script>
 </body>
 </html>
