@@ -317,14 +317,16 @@ const RGB = [0, 0, 0];
 function metal(r, g, b, nx, ny, X, Y, fm, fg) {
   const A = X * 0.829 + Y * 0.559, B = Y * 0.829 - X * 0.559;       // turned, so no rows or columns show
   if (fm > 0.01) {
-    // brushed, satin metal: a wide band of light, and faint clouds where the leaf is not quite flat
+    // smooth, flat metal: brush lines are left out and only real edges catch the light. A wide band of light
+    // crosses it, with faint clouds where the leaf is not quite flat
     const cloud = (noise(A / 13, B / 13 + 70) - 0.5) * 0.5 + (noise(A / 5, B / 5) - 0.5) * 0.32;
-    const mx = nx * 0.8 + cloud, my = ny * 0.8 + (noise(A / 11 + 90, B / 11) - 0.5) * 0.3, face = -(mx * 0.65 + my * 0.75);
+    const steep = Math.sqrt(nx * nx + ny * ny), only = 0.5 * smooth(1.3, 3, steep);
+    const mx = nx * only + cloud, my = ny * only + (noise(A / 11 + 90, B / 11) - 0.5) * 0.3, face = -(mx * 0.65 + my * 0.75);
     const sweep = 0.5 + 0.5 * Math.cos((X + Y * 0.62) / 70 + face * 0.7), band = sweep * sweep * sweep;
-    const env = clamp(0.79 + 0.42 * face, 0.66, 1.15) + band * 0.3, hot = clamp(env - 1, 0, 0.8) * SETTINGS.metal;
-    r += (r * 0.12 + RGB[0] * env * 0.9 + hot * hot * 250 - r) * fm;
-    g += (g * 0.12 + RGB[1] * env * 0.9 + hot * hot * 235 - g) * fm;
-    b += (b * 0.12 + RGB[2] * env * 0.9 + hot * hot * 190 - b) * fm;
+    const env = clamp(0.86 + 0.26 * face, 0.78, 1.1) + band * 0.24, hot = clamp(env - 1, 0, 0.8) * SETTINGS.metal;
+    r += (RGB[0] * 0.12 + RGB[0] * env * 0.9 + hot * hot * 250 - r) * fm;
+    g += (RGB[1] * 0.12 + RGB[1] * env * 0.9 + hot * hot * 235 - g) * fm;
+    b += (RGB[2] * 0.12 + RGB[2] * env * 0.9 + hot * hot * 190 - b) * fm;
   }
   if (fg > 0.02) for (let coat = 0; coat < 2; coat++) {              // fine glitter, with bigger flecks scattered over it
     const cell = coat ? 3.1 : 1.45, P = (coat ? B + 500 : A) / cell, row = Math.floor(P), Q = (coat ? A : B) / cell + NOISE[(row * 911) & 65535] * 7, col = Math.floor(Q);
@@ -651,7 +653,7 @@ function newStroke(x, y, press) {      // x and y are in surface pixels from her
     held: new Float32Array(N + 1), high: new Float32Array(N + 1), clean: new Uint8Array(N + 1).fill(1)
   };
   for (let i = 0; i <= N; i++) {
-    const t = (Math.random() - 0.5) * (kind === 3 ? 0.025 : 0.12);
+    const t = (Math.random() - 0.5) * (kind === 3 || brush.paint && brush.paint.foil && brush.paint.foil[0] > 200 ? 0.02 : 0.12);
     s.rag[i] = kind === 3 ? noise(i / 20, row + 90) * 1.1 - 0.55
       : noise(i / 9, row + 90) * 0.75 + noise(i / 2, row + 91) * 0.35 - 0.55;
     s.fine[i] = Math.random();
