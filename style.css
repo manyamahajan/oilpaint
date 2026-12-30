@@ -15,7 +15,7 @@
   --wood-ink: #3a2714;
   --wood-lift: 0 1px 1px rgba(60,40,20,.5), 0 12px 24px rgba(60,40,20,.3);
   --chip: #fffaf0;
-  --tin: 420px; --tin-h: 172px;
+  --tin: 420px; --tin-h: 230px;
   --edge: 16px;
   --plank: 58px;        /* the shelf's board */
   --stand: 182px;       /* how far the tools stand up from it */
@@ -111,7 +111,12 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .medium svg { flex: none; width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .medium .fill { fill: currentColor; }
 .extras { display: flex; gap: 2px; }
-.medium .extras button { flex: 1 1 0; justify-content: center; padding: 0; color: var(--ink); }
+.glow { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+#sound[aria-pressed] { background: none; color: var(--ink); }
+#sound[aria-pressed]:hover { background: var(--hover); }
+#sound[aria-pressed="true"] .hush, #sound[aria-pressed="false"] .loud { display: none; }
+#sound[aria-pressed="false"] { color: var(--quiet); }
+.medium .extras button { flex: 1 1 0; min-width: 37px; justify-content: center; padding: 0; color: var(--ink); }
 .medium .extras button[aria-pressed="true"] { color: var(--on-strong); }
 #zoom b { display: none; font-weight: 650; font-variant-numeric: tabular-nums; }
 #zoom.far { background: var(--hover); }
@@ -120,7 +125,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 /* beside it: the paper swatches, and a button to peel the tape */
 .side {
   position: fixed; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; pointer-events: none;
-  left: calc(var(--edge) + 158px + env(safe-area-inset-left)); top: calc(var(--edge) + 64px + env(safe-area-inset-top));
+  left: calc(var(--edge) + 214px + env(safe-area-inset-left)); top: calc(var(--edge) + 64px + env(safe-area-inset-top));
 }
 .side > * { pointer-events: auto; background: var(--panel); box-shadow: var(--lift); }
 .side [hidden] { display: none !important; }
@@ -173,9 +178,12 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   right: calc(var(--edge) + env(safe-area-inset-right)); bottom: calc(var(--edge) + env(safe-area-inset-bottom));
   background: var(--wood); box-shadow: var(--wood-lift); touch-action: manipulation;
 }
-.pans { display: grid; grid-template: repeat(2, minmax(0, 1fr)) / repeat(7, minmax(0, 1fr)); gap: 8px; height: 100%; }
+.pans { display: grid; grid-template: repeat(2, minmax(0, 1fr)) minmax(0, .78fr) / repeat(7, minmax(0, 1fr)); gap: 8px; height: 100%; }
 .pans button { position: relative; border-radius: 9px; background: url(assets/paints.webp) var(--at, 0) 0 / 1200% 100% no-repeat; box-shadow: 0 1px 0 rgba(255,240,215,.55); transition: transform .15s; }
 .pans button.white { grid-row: span 2; background: url(assets/white.webp) center / 100% 100% no-repeat; }
+/* gold, silver, copper and the glitters, along the bottom */
+.pans button.foil { background: linear-gradient(115deg, rgba(255,255,255,.1) 8%, rgba(255,255,255,.75) 27%, rgba(255,255,255,0) 44%, rgba(40,20,0,.32) 62%, rgba(255,255,255,.5) 82%, rgba(40,20,0,.2)), var(--c); }
+.pans button.glitter { background: radial-gradient(circle, #fff 0 .7px, transparent 1.1px) 0 0 / 9px 7px, radial-gradient(circle, rgba(255,255,255,.85) 0 .6px, transparent 1px) 4px 3px / 7px 11px, radial-gradient(circle, rgba(0,0,0,.3) 0 .8px, transparent 1.2px) 2px 5px / 5px 6px, var(--c); }
 /* the lip of each well, cut into the wood */
 .pans button::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(50,28,8,.45), inset 0 4px 6px rgba(40,20,4,.5), inset 0 -1px 2px rgba(255,255,255,.25); }
 .pans button:hover::after { box-shadow: inset 0 0 0 1px rgba(50,28,8,.45), inset 0 2px 4px rgba(40,20,4,.35), 0 0 0 2px color-mix(in srgb, var(--chip) 65%, transparent); }
@@ -184,7 +192,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .pans button:focus-visible { outline: 3px solid #4a7dff; outline-offset: 4px; z-index: 1; }
 
 /* the same box holding pastels: a stick in a paper sleeve in each groove */
-[data-medium="pastels"] .pans button, [data-medium="pastels"] .pans button.white { background: rgba(58,32,10,.34); }
+[data-medium="pastels"] .pans button, [data-medium="pastels"] .pans button.white, [data-medium="pastels"] .pans button.foil { background: rgba(58,32,10,.34); }
 [data-medium="pastels"] .pans button::before {
   content: ""; position: absolute; inset: 7% 19%; border-radius: 38% 38% 4px 4px / 16% 16% 4px 4px;
   background: linear-gradient(90deg, rgba(0,0,0,.24), rgba(255,255,255,.12) 18%, rgba(255,255,255,.42) 32%, transparent 48%, rgba(0,0,0,.1) 76%, rgba(0,0,0,.36)),
@@ -194,13 +202,16 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 [data-medium="pastels"] .pans button.white::before { inset: 4% 19%; border-radius: 38% 38% 4px 4px / 8% 8% 4px 4px; }
 [data-medium="pastels"] .pans button:hover::before, [data-medium="pastels"] .pans button[aria-pressed="true"]::before { transform: translateY(-4%); }
 
+[data-medium="pastels"] .pans button.foil::before { background: linear-gradient(115deg, rgba(255,255,255,0) 12%, rgba(255,255,255,.8) 34%, rgba(40,20,0,.25) 60%, rgba(255,255,255,.35) 85%), linear-gradient(180deg, var(--c) 58%, #f6efe1 58%); }
+[data-medium="pastels"] .pans button.glitter::before { background: radial-gradient(circle, #fff 0 .7px, transparent 1.1px) 0 0 / 6px 5px, linear-gradient(90deg, rgba(0,0,0,.2), transparent 40%, rgba(0,0,0,.3)), linear-gradient(180deg, var(--c) 58%, #f6efe1 58%); }
+
 /* ---------- iPads and small laptops: the palette stands above the shelf ---------- */
 @media (max-width: 1240px) {
   .desk { flex-direction: column; align-items: flex-start; gap: 6px; }
   .tools { flex: none; width: 100%; }
 }
 @media (max-width: 1000px) {
-  :root { --tin: 372px; --tin-h: 156px; }
+  :root { --tin: 372px; --tin-h: 206px; }
   .size { padding: 0 16px; }
   .word, #save span { display: none; }
   #save, #save:hover:not(:disabled) { padding: 0; }
@@ -216,8 +227,8 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   .medium { flex-direction: row; top: calc(var(--edge) + 58px + env(safe-area-inset-top)); padding: 4px; border-radius: 20px; }
   .medium button { height: 34px; padding: 0 12px 0 8px; gap: 6px; border-radius: 16px; font-size: 13px; }
   .medium svg { width: 20px; height: 20px; }
-  .medium .extras button { min-width: 36px; }
-  .side { left: calc(var(--edge) + 346px + env(safe-area-inset-left)); top: calc(var(--edge) + 58px + env(safe-area-inset-top)); }
+  .medium .extras button { flex: none; width: 34px; min-width: 0; }
+  .side { left: calc(var(--edge) + 412px + env(safe-area-inset-left)); top: calc(var(--edge) + 58px + env(safe-area-inset-top)); }
   [data-medium="pastels"] .tools { max-width: 365px; }
   .tools::before { border-radius: 6px; }
   .tools span { margin-bottom: 3px; height: 22px; line-height: 22px; font-size: 11px; letter-spacing: -.01em; padding: 0 3px; }
@@ -229,8 +240,11 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 
 /* ---------- phones ---------- */
 @media (max-width: 760px) {
-  :root { --edge: 8px; --tin: min(420px, 100vw - 16px); --tin-h: 126px; }
+  :root { --edge: 8px; --tin: min(420px, 100vw - 16px); --tin-h: 168px; }
   .toolbar { flex-wrap: wrap; gap: 6px; }
+  .medium { max-width: calc(100vw - 16px); }
+  .medium [data-set] svg { display: none; }
+  .medium [data-set] { padding: 0 9px; }
   .medium { top: calc(var(--edge) + 98px + env(safe-area-inset-top)); }
   .side { left: calc(var(--edge) + env(safe-area-inset-left)); top: calc(var(--edge) + 146px + env(safe-area-inset-top)); }
   .toolbar > * { height: 42px; border-radius: 21px; }
@@ -256,12 +270,12 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 }
 /* a phone on its side: a low palette with your colours down the edge */
 @media (max-height: 480px) {
-  :root { --tin: 300px; --tin-h: 112px; --edge: 8px; }
+  :root { --tin: 300px; --tin-h: 144px; --edge: 8px; }
   .tin { padding: 9px; border-radius: 16px; }
   .pans { gap: 6px; }
   .toolbar { flex-wrap: nowrap; }
   .medium { top: calc(var(--edge) + 50px + env(safe-area-inset-top)); }
-  .side { left: calc(var(--edge) + 346px + env(safe-area-inset-left)); top: calc(var(--edge) + 50px + env(safe-area-inset-top)); }
+  .side { left: calc(var(--edge) + 412px + env(safe-area-inset-left)); top: calc(var(--edge) + 50px + env(safe-area-inset-top)); }
   .toolbar > * { height: 42px; border-radius: 21px; }
   .buttons { width: auto; padding: 3px; }
   .buttons button { height: 36px; min-width: 36px; padding: 0 8px; }

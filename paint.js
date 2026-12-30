@@ -22,6 +22,10 @@ const SETTINGS = {
   pastelGrain: 0.2,      // 0 = creamy smooth, 0.2 = a little tooth, 1 = rough and sandy
   pastelSoftness: 0.75,  // how soft the light on the pastel is: 0 = crisp, like the oil paint, 1 = very soft
   waxBody: 1,            // how thick the pastel builds up: 0.5 = thin, 1 = waxy, 2 = like candle wax
+  metal: 1,             // how brightly gold, silver and copper reflect
+  glitter: 1,           // how brightly glitter flashes
+  tilt: 1,              // how far the light moves when you tilt: 0 = not at all
+  volume: 0.8,          // loudness of the sounds, 0 to 1
   maxZoom: 6,            // how far you can zoom in
   spacing: 0.8,        // the brush is pressed down once per this many px
   maxPixelRatio: 2,    // sharpness limit, to keep large screens fast
@@ -34,9 +38,12 @@ const PAINTS = [
   ['crimson', '#c4262b'], ['magenta', '#a22c62'], ['violet', '#5b3590'],
   ['ultramarine', '#1c3fae'], ['sky blue', '#3f9ad6'], ['emerald', '#1f8264'],
   ['leaf green', '#86a83a'], ['brown', '#8f5628'], ['ink black', '#1c1d21'],
-  ['white', '#fbfaf6']
-].map(([name, hex]) => ({
-  name, hex, rgb: [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
+  ['white', '#fbfaf6'],
+  // the last two numbers: how much metal, and how much glitter, is in the paint
+  ['gold leaf', '#dba63a', 255, 0], ['silver leaf', '#c2c7cd', 255, 0], ['copper leaf', '#c87a52', 255, 0],
+  ['gold glitter', '#d9a02c', 60, 255], ['rose glitter', '#d9487e', 30, 255], ['ice glitter', '#b9cfe0', 60, 255], ['violet glitter', '#6a45b8', 30, 255]
+].map(([name, hex, metal = 0, glitter = 0]) => ({
+  name, hex, foil: [metal, glitter], rgb: [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
 }));
 
 // The tools. `scale` is how wide each one is next to the size on the slider.
@@ -114,16 +121,16 @@ function mix3(r, g, b, r2, g2, b2, t) {
 const TILE = 64;           // undo is stored in squares this big
 const DIRTY = 32;          // redrawing happens in squares this big
 
-const PLANES = [['z', 1], ['a', 1], ['p', 3], ['m', 1], ['u', 4]];   // u: the colour under the top one, and whether there is one
-const planesOf = from => from.u ? PLANES : PLANES.slice(0, 4);           // dry paint is one solid layer   // and how many values each keeps per pixel
+const PLANES = [['z', 1], ['a', 1], ['p', 3], ['m', 1], ['f', 2], ['u', 4]];   // f: how much metal and glitter it holds.   // u: the colour under the top one, and whether there is one
+const planesOf = from => from.u ? PLANES : PLANES.slice(0, 5);           // dry paint is one solid layer   // and how many values each keeps per pixel
 
 function makeLayer(w, h) {
   const n = w * h;
-  return { w, h, z: new Float32Array(n), a: new Float32Array(n), p: new Uint8ClampedArray(n * 3), m: new Uint8Array(n), u: new Uint8Array(n * 4), stamp: new Uint8Array(n), dry: null };
+  return { w, h, z: new Float32Array(n), a: new Float32Array(n), p: new Uint8ClampedArray(n * 3), m: new Uint8Array(n), f: new Uint8Array(n * 2), u: new Uint8Array(n * 4), stamp: new Uint8Array(n), dry: null };
 }
 // Paint that has dried lies under the wet layer. It is made the first time something dries.
 const DZ = 4096;           // dry height is kept in whole steps of 1/4096
-function makeDry(w, h) { return { z: new Uint16Array(w * h), a: new Uint8Array(w * h), p: new Uint8ClampedArray(w * h * 3), m: new Uint8Array(w * h) }; }
+function makeDry(w, h) { return { z: new Uint16Array(w * h), a: new Uint8Array(w * h), p: new Uint8ClampedArray(w * h * 3), m: new Uint8Array(w * h), f: new Uint8Array(w * h * 2) }; }
 function copyPlanes(from, to, fw, fh, tw) {
   for (const [k, m] of planesOf(from)) for (let y = 0; y < fh; y++) to[k].set(from[k].subarray(y * fw * m, (y + 1) * fw * m), y * tw * m);
 }
@@ -181,6 +188,7 @@ function sizeSurface(w, h) {
 }
 
 function markDirty(x0, y0, x1, y1) {
+  changes++;
   // Shadows fall down and to the right, so reach further that way.
   const reach = Math.ceil(7 * S);
   const back = Math.ceil(2.2 * S) + 2;               // and the soft light on pastel looks this far around
@@ -265,6 +273,7 @@ function peelTape() {
     putBack(layer, old && old.wet, i, k, c);
     if (layer.dry) putBack(layer.dry, old && old.dry, i, k, c);
   });
+  sfx('peel', Math.max(...tapes.map(t => t.len / S)));
   for (const t of tapes) flyOff(t);
   tapes = [];
   buildMask(); commitStep();
@@ -273,13 +282,14 @@ function peelTape() {
 // Dry paint that is under tape at the same time as everything else.
 function dryTile(wet, dry) {
   if (!wet) return dry || null;
-  const n = TILE * TILE, [z, a, p, m] = wet;
-  const o = dry ? dry.map(v => v.slice()) : [new Uint16Array(n), new Uint8Array(n), new Uint8ClampedArray(n * 3), new Uint8Array(n)];
+  const n = TILE * TILE, [z, a, p, m, f] = wet;
+  const o = dry ? dry.map(v => v.slice()) : [new Uint16Array(n), new Uint8Array(n), new Uint8ClampedArray(n * 3), new Uint8Array(n), new Uint8Array(n * 2)];
   for (let i = 0; i < n; i++) {
     const c = a[i];
     if (c <= 0) continue;
     const old = o[1][i] / 255 * (1 - c), all = c + old;
     for (let k = i * 3; k < i * 3 + 3; k++) o[2][k] = (p[k] * c + o[2][k] * old) / all;
+    for (let k = i * 2; k < i * 2 + 2; k++) o[4][k] = (f[k] * c + o[4][k] * old) / all;
     o[3][i] = (m[i] * c + o[3][i] * old) / all; o[1][i] = Math.round(all * 255); o[0][i] = Math.min(65535, o[0][i] + z[i] * 0.88 * DZ);
   }
   return o;
@@ -303,8 +313,53 @@ function makeWeave() {
   }
 }
 let relief = new Float32Array(0), wetRelief, coverage;
-function shade(L, x0, y0, w, h, out, stride) {
-  const { z, a, p, m, dry, w: W, h: H } = L, k = 1.25 * S, onSheet = L === painting.layer || (surf === painting && L === layer);
+/* The light. It comes from the top left; tilting moves it by x and y, from -1 to 1. */
+const REST = { x: 0, y: 0 };
+let light = REST;                                 // what the painting is lit by now
+function lamp({ x, y }) {
+  if (!x && !y) return [0.48, 0.56, 0.675, 0.262, 0.306, 0.915];
+  // it swings round the painting and only rises a little: from straight above, everything would look flat and washed out
+  const turn = 0.8622 + (x - y) * 0.75, out = 0.7376 - (x + y) * 0.08;
+  let a = Math.cos(turn) * out, b = Math.sin(turn) * out, c = 0.675;
+  const l = Math.hypot(a, b, c); a /= l; b /= l; c /= l;
+  const h = Math.hypot(a, b, c + 1);
+  return [a, b, c, a / h, b / h, (c + 1) / h];     // towards the light, and halfway between it and the eye
+}
+const RGB = [0, 0, 0];
+/* Metal and glitter. Metal has little colour of its own: it reflects bright and dark bands that slide as the
+   light moves, broken up by the crinkles of the leaf. Glitter is thousands of flat flecks, each facing its own
+   way, and only the few that face the light flash. */
+function metal(r, g, b, nx, ny, X, Y, fm, fg, beam) {
+  const A = X * 0.829 + Y * 0.559, B = Y * 0.829 - X * 0.559;       // turned, so no rows or columns show
+  if (fm > 0.01) {
+    const mx = nx * 0.8 + (noise(A / 3.4, B / 3.4) - 0.5) * 0.8 + (noise(A / 13, B / 13 + 70) - 0.5) * 0.7;
+    const my = ny * 0.8 + (noise(A / 3.4 + 90, B / 3.4) - 0.5) * 0.8 + (noise(B / 1.4 + 40, A / 1.4) - 0.5) * 0.3;
+    const face = -(mx * (0.7 - 0.45 * beam.x + 0.3 * beam.y) + my * (0.75 - 0.45 * beam.y + 0.3 * beam.x));
+    const sweep = 0.5 + 0.5 * Math.cos((X + Y * 0.62) / 70 - beam.x * 3.4 - beam.y * 2.6 + face * 2.1), band = sweep * sweep * sweep;
+    const env = clamp(0.62 + 0.5 * face, 0.24, 1.15) + band * 0.5 * SETTINGS.metal, hot = clamp(env - 1, 0, 0.8) * SETTINGS.metal;
+    r += (r * 0.12 + RGB[0] * env * 0.9 + hot * hot * 250 - r) * fm;
+    g += (g * 0.12 + RGB[1] * env * 0.9 + hot * hot * 235 - g) * fm;
+    b += (b * 0.12 + RGB[2] * env * 0.9 + hot * hot * 190 - b) * fm;
+  }
+  if (fg > 0.02) for (let coat = 0; coat < 2; coat++) {              // fine glitter, with bigger flecks scattered over it
+    const cell = coat ? 3.1 : 1.45, P = (coat ? B + 500 : A) / cell, row = Math.floor(P), Q = (coat ? A : B) / cell + NOISE[(row * 911) & 65535] * 7, col = Math.floor(Q);
+    const at = (row * 137 + col * 7919 + coat * 30011) & 65535;       // each fleck has its own numbers
+    const n0 = NOISE[at], n1 = NOISE[(at + 21011) & 65535], n2 = NOISE[(at + 40009) & 65535], n3 = NOISE[(at + 9973) & 65535];
+    if (n3 > fg * (coat ? 0.34 : 1.1)) continue;
+    const size = coat ? 0.16 + 0.2 * n0 : 0.3 + 0.3 * n0, dx = P - row - size - (1 - 2 * size) * n1, dy = Q - col - size - (1 - 2 * size) * n2;
+    const fleck = clamp((size - Math.sqrt(dx * dx + dy * dy)) * cell * 1.6, 0, 1);
+    if (fleck <= 0) continue;
+    const u = NOISE[(at + 5003) & 65535] * 2.6 - 1.3 - beam.x - nx * 0.3, v = NOISE[(at + 33013) & 65535] * 2.6 - 1.3 - beam.y - ny * 0.3;
+    const flash = Math.exp(-(u * u + v * v) * (coat ? 9 : 16)) * SETTINGS.glitter, own = 0.36 + 0.95 * n0 * n0 + 0.25 * n2;
+    const hue = (n1 - 0.5) * 60, k = fleck * Math.min(1, fg * 1.5);
+    r += (RGB[0] * own + hue + flash * 290 - r) * k; g += (RGB[1] * own + (n2 - 0.5) * 40 + flash * 280 - g) * k; b += (RGB[2] * own - hue + flash * 285 - b) * k;
+  }
+  RGB[0] = r; RGB[1] = g; RGB[2] = b;
+}
+
+// `every` 2 looks at every second pixel, which is what a moving light uses.
+function shade(L, x0, y0, w, h, out, stride, every = 1, from = light) {
+  const { z, a, p, m, f: foil, dry, w: W, h: H } = L, k = 1.25 * S, onSheet = L === painting.layer || (surf === painting && L === layer);
   const base = onSheet ? sheet() : ground, [g0, g1, g2] = base.ground, [hr, hg, hb] = base.shade, T = onSheet ? mask : null;
   // three taps along the light, so the shadow has a soft edge
   const s1 = Math.round(1.6 * S), t1 = Math.round(2.2 * S);
@@ -324,13 +379,14 @@ function shade(L, x0, y0, w, h, out, stride) {
       if (dry && dry.a[i]) { F[o] += dry.z[i] / DZ; C[o] = wet + dry.a[i] / 255 * (1 - wet); }
     }
   }
+  const beam = onSheet ? from : REST, [LA, LB, LC, HA, HB, HC] = lamp(beam);
   const woven = onSheet ? SETTINGS.canvasTexture * (g1 > 110 ? -17 : 13) : 0;
   if (woven && !weave) makeWeave();
   const nr = near * sw, fr = far * sw, SOFT = SETTINGS.pastelSoftness;
   const o0 = t0 * sw + s0, o1 = t1 * sw + s1, o2 = t2 * sw + s2, o3 = t3 * sw + s3, o4 = t4 * sw + s4;
-  for (let y = 0; y < h; y++) {
-    let o = y * stride * 4, f = (y + pad) * sw + pad, i = (y0 + y) * W + x0;
-    for (let x = 0; x < w; x++, o += 4, f++, i++) {
+  for (let y = 0; y < h; y += every) {
+    let o = y / every * stride * 4, f = (y + pad) * sw + pad, i = (y0 + y) * W + x0;
+    for (let x = 0; x < w; x += every, o += 4, f += every, i += every) {
       const cover = C[f], wet = a[i];
       let sh = 0;
       if (cover < 0.996) sh = (Math.min(1, F[f - o0] * C[f - o0]) * 0.4 + Math.min(1, F[f - o1] * C[f - o1]) * 0.4 + Math.min(1, F[f - o2] * C[f - o2]) * 0.2 + clamp(F[f - o3] * C[f - o3] - 1, 0, 1) * 0.16 + clamp(F[f - o4] * C[f - o4] - 1, 0, 1) * 0.08) * SETTINGS.shadow;
@@ -361,7 +417,7 @@ function shade(L, x0, y0, w, h, out, stride) {
           nx += (sx * ease - nx) * wax; ny += (sy * ease - ny) * wax;
         }
         const l = 1 / Math.sqrt(nx * nx + ny * ny + 1);
-        const lit = (-0.48 * nx - 0.56 * ny + 0.675) * l, glint = (-0.262 * nx - 0.306 * ny + 0.915) * l, q = i * 3;
+        const lit = (-LA * nx - LB * ny + LC) * l, glint = (-HA * nx - HB * ny + HC) * l, q = i * 3;
         let r = wet > 0 ? p[q] : 0, g = wet > 0 ? p[q + 1] : 0, b = wet > 0 ? p[q + 2] : 0, gloss = wet > 0 ? 1 - m[i] * 0.0035 : 1;       // wax is matt
         if (dry && dry.a[i] && wet < 0.996) {   // dry paint: less shiny, and wet paint casts a shadow on it
           const under = dry.a[i] / 255 * (1 - wet), d = under / cover;
@@ -372,9 +428,19 @@ function shade(L, x0, y0, w, h, out, stride) {
         const gl = glint > 0.95 ? Math.pow(glint, 34) : 0;
         const shine = gl > 0.2 ? (gl - 0.2) * SETTINGS.shine * gloss * 150 * Math.min(1, F[f] * 1.6) : 0;
         const e = 0.42 + 0.2 * wax + (0.86 - 0.296 * wax) * (lit > 0 ? lit : 0);
-        R += (r * e + shine - R) * cover; G += (g * e + shine - G) * cover; B += (b * e + shine - B) * cover;
+        let r1 = r * e + shine, g1 = g * e + shine, b1 = b * e + shine;
+        if (foiled) {
+          let fm = wet > 0 ? foil[i * 2] * wet : 0, fg = wet > 0 ? foil[i * 2 + 1] * wet : 0;
+          if (dry && dry.a[i]) { const under = dry.a[i] / 255 * (1 - wet); fm += dry.f[i * 2] * under; fg += dry.f[i * 2 + 1] * under; }
+          if (fm + fg > 2) {
+            RGB[0] = r; RGB[1] = g; RGB[2] = b;
+            metal(r1, g1, b1, nx, ny, (x0 + x) / S, (y0 + y) / S, fm / cover / 255, fg / cover / 255, beam);
+            r1 = RGB[0]; g1 = RGB[1]; b1 = RGB[2];
+          }
+        }
+        R += (r1 - R) * cover; G += (g1 - G) * cover; B += (b1 - B) * cover;
       }
-      out[o] = R; out[o + 1] = G; out[o + 2] = B; out[o + 3] = 255;
+      out[o] = R; out[o + 1] = G; out[o + 2] = B; out[o + 3] = every > 1 && cover < 0.004 ? 0 : 255;
     }
   }
 }
@@ -382,6 +448,116 @@ function shade(L, x0, y0, w, h, out, stride) {
 // Redraw only the squares that changed, joining neighbours into strips.
 const STRIP = 16;
 const strip = new ImageData(DIRTY * STRIP, DIRTY);
+/* ---------- tilt to shine ----------
+   Relighting a whole painting takes too long to do for every frame. So while the light moves, a copy at half
+   sharpness is drawn a slice at a time on top, and each new copy fades in over the last. When the light comes to
+   rest, the painting itself is relit underneath and the copy fades away. */
+let changes = 0;                                  // counts everything that alters the picture
+const tilt = { on: false, want: { x: 0, y: 0 }, now: { x: 0, y: 0 }, shown: REST, pass: null, sheets: null, top: 0, up: false, seen: -1, runs: null, runsAt: -1, still: 0, centre: null };
+const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+function paintedRuns() {                          // the squares that have paint on them, in rows
+  if (tilt.runsAt === changes && tilt.runs) return tilt.runs;
+  const { w, a, dry } = layer, runs = [];
+  for (let ty = 0; ty < dh; ty++) for (let tx = 0, run = null; tx < dw; tx++) {
+    let any = false;
+    for (let y = ty * DIRTY; y < (ty + 1) * DIRTY && !any; y += 3) for (let i = y * w + tx * DIRTY, e = i + DIRTY; i < e; i += 3) if (a[i] > 0 || (dry && dry.a[i])) { any = true; break; }
+    if (!any) { run = null; continue; }
+    if (run && run.n < STRIP) run.n++; else runs.push(run = { tx, ty, n: 1 });
+  }
+  tilt.runs = runs; tilt.runsAt = changes;
+  return runs;
+}
+function hideSheets(now) {
+  if (!tilt.up) return;
+  tilt.up = false;
+  for (const c of tilt.sheets) { c.style.transition = now ? 'none' : 'opacity .2s'; c.style.opacity = 0; }
+}
+function makeSheets() {
+  const every = S >= 1.5 ? 2 : 1, w = layer.w / every, h = layer.h / every;
+  if (tilt.sheets && tilt.sheets[0].width === w && tilt.sheets[0].height === h) return;
+  if (tilt.sheets) tilt.sheets.forEach(c => c.remove());
+  tilt.sheets = [0, 1].map(() => {
+    const c = document.createElement('canvas');
+    c.className = 'glow'; c.width = w; c.height = h; c.style.width = layer.w / S + 'px'; c.style.height = layer.h / S + 'px';
+    c.setAttribute('aria-hidden', 'true');
+    c.style.transform = painting.canvas.style.transform; c.style.opacity = 0;
+    painting.canvas.after(c);
+    return c;
+  });
+  tilt.image = new ImageData(DIRTY * STRIP / every, DIRTY / every); tilt.every = every;
+}
+function moveLight(now) {                         // called once a frame, with the painting as the surface
+  const { want, now: at } = tilt;
+  if (!tilt.on && !tilt.pass && light === REST && !tilt.up) return;
+  at.x += (want.x - at.x) * 0.22; at.y += (want.y - at.y) * 0.22;
+  if (apart(want, at) < 0.01) { at.x = want.x; at.y = want.y; }
+  if (tilt.up && tilt.seen !== changes || stroke || pointer.id !== null || pinch) {       // the picture itself is changing: show it as it is
+    if (tilt.pass && tilt.pass.settles) for (const r of tilt.pass.runs) markRun(r);
+    tilt.pass = null; tilt.shown = light;
+    hideSheets(true);
+    if (stroke || pointer.id !== null || pinch) return;
+  }
+  if (!tilt.pass) {
+    if (apart(at, tilt.shown) > 0.025 || (at.x === 0 && at.y === 0 && want.x === 0 && want.y === 0 && tilt.shown !== REST && (tilt.shown.x || tilt.shown.y))) {
+      makeSheets();
+      const c = tilt.sheets[1 - tilt.top].getContext('2d');
+      c.clearRect(0, 0, layer.w, layer.h);
+      tilt.pass = { light: at.x || at.y ? { x: at.x, y: at.y } : REST, runs: paintedRuns(), k: 0, c, seen: changes };
+      tilt.still = now;
+    } else if (tilt.up && now - tilt.still > 260) {
+      light = tilt.shown;
+      tilt.pass = { settles: true, light, runs: paintedRuns(), k: 0, seen: changes };
+    } else return;
+  } else if (tilt.pass.settles && apart(at, tilt.shown) > 0.12) {                          // off again before it had settled
+    for (const r of tilt.pass.runs) markRun(r);
+    tilt.pass = null; return;
+  }
+  const p = tilt.pass, t0 = performance.now(), g = tilt.every;
+  if (p.seen !== changes) { if (p.settles) p.runs.forEach(markRun); tilt.pass = null; return; }
+  while (p.k < p.runs.length && performance.now() - t0 < 12) {
+    const { tx, ty, n } = p.runs[p.k++], x = tx * DIRTY, y = ty * DIRTY;
+    if (p.settles) { shade(layer, x, y, n * DIRTY, DIRTY, strip.data, DIRTY * STRIP); ctx.putImageData(strip, x, y, 0, 0, n * DIRTY, DIRTY); }
+    else { shade(layer, x, y, n * DIRTY, DIRTY, tilt.image.data, DIRTY * STRIP / g, g, p.light); p.c.putImageData(tilt.image, x / g, y / g, 0, 0, n * DIRTY / g, DIRTY / g); }
+  }
+  if (p.k < p.runs.length) return;
+  tilt.pass = null;
+  if (p.settles) { hideSheets(false); return; }
+  tilt.top = 1 - tilt.top; tilt.shown = p.light; tilt.seen = changes; tilt.still = now;
+  const over = tilt.sheets[tilt.top], under = tilt.sheets[1 - tilt.top];
+  under.style.zIndex = 0; over.style.zIndex = 1;
+  under.style.transition = 'none'; under.style.opacity = tilt.up ? 1 : 0;
+  over.style.transition = 'none'; over.style.opacity = 0; void over.offsetWidth;
+  over.style.transition = 'opacity .14s linear'; over.style.opacity = 1;
+  tilt.up = true;
+}
+function markRun({ tx, ty, n }) { dirty.fill(1, ty * dw + tx, ty * dw + tx + n); anyDirty = true; }
+function leaning(e) {                             // the device's tilt, measured from how it was held at the start
+  if (e.beta === null || e.gamma === null) return;
+  const turn = (screen.orientation ? screen.orientation.angle : window.orientation || 0) * Math.PI / 180;
+  const c = Math.cos(turn), n = Math.sin(turn), x = e.gamma * c + e.beta * n, y = e.beta * c - e.gamma * n;
+  if (!tilt.centre || tilt.centre.turn !== turn) tilt.centre = { x, y, turn };
+  tilt.sensed = true;
+  aim((x - tilt.centre.x) / 24, (y - tilt.centre.y) / 24);
+}
+function aim(x, y) { tilt.want.x = clamp(x, -1, 1) * SETTINGS.tilt; tilt.want.y = clamp(y, -1, 1) * SETTINGS.tilt; }
+async function toggleTilt() {
+  if (tilt.on) {
+    tilt.on = false; removeEventListener('deviceorientation', leaning); aim(0, 0);
+    say('The light is back in place');
+  } else {
+    const D = window.DeviceOrientationEvent, mouse = matchMedia('(hover: hover)').matches;
+    if (D && D.requestPermission) {               // iPhone and iPad ask first. With a mouse the sensors are not needed
+      let answer = 'denied';
+      try { answer = await D.requestPermission(); } catch (_) {}
+      if (answer !== 'granted' && !mouse) { say('Allow motion to tilt the light'); return; }
+    }
+    tilt.on = true; tilt.centre = null; tilt.sensed = false;
+    addEventListener('deviceorientation', leaning);
+    say(mouse ? 'Move the mouse to move the light' : 'Tilt to move the light');
+  }
+  $('tilt').setAttribute('aria-pressed', tilt.on);
+}
+
 function redraw() {
   if (!anyDirty) return;
   anyDirty = false;
@@ -499,6 +675,7 @@ function letDry() {
       if (c <= 0) { z[i] = 0; continue; }
       const old = dry.a[i] / 255 * (1 - c), all = c + old;
       for (let k = i * 3; k < i * 3 + 3; k++) dry.p[k] = (p[k] * c + dry.p[k] * old) / all;
+      if (foiled) for (let k = i * 2; k < i * 2 + 2; k++) dry.f[k] = (layer.f[k] * c + dry.f[k] * old) / all;
       dry.m[i] = (layer.m[i] * c + dry.m[i] * old) / all;
       dry.a[i] = Math.round(all * 255);
       dry.z[i] = Math.min(65535, dry.z[i] + z[i] * 0.88 * DZ);      // paint shrinks a little as it dries
@@ -518,7 +695,7 @@ function letDry() {
 
 // The colour at a point, averaged over a small spot. Null on bare white.
 function colourAt(x, y, radius) {
-  const { w, h, a, p, dry } = layer, sum = [0, 0, 0], R = Math.max(1, Math.round(radius));
+  const { w, h, a, p, dry } = layer, sum = [0, 0, 0, 0, 0], R = Math.max(1, Math.round(radius));
   let n = 0;
   x = Math.round(x); y = Math.round(y);
   for (let py = Math.max(0, y - R); py <= Math.min(h - 1, y + R); py++) for (let px = Math.max(0, x - R); px <= Math.min(w - 1, x + R); px++) {
@@ -526,8 +703,12 @@ function colourAt(x, y, radius) {
     const i = py * w + px, wet = a[i], under = dry ? dry.a[i] / 255 * (1 - wet) : 0;
     n += wet + under;
     for (let k = 0; k < 3; k++) sum[k] += p[i * 3 + k] * wet + (under ? dry.p[i * 3 + k] * under : 0);
+    if (foiled) for (let k = 0; k < 2; k++) sum[3 + k] += layer.f[i * 2 + k] * wet + (under ? dry.f[i * 2 + k] * under : 0);
   }
-  return n < 0.4 * 3 * R * R ? null : sum.map(v => Math.round(v / n));
+  if (n < 0.4 * 3 * R * R) return null;
+  const mean = sum.map(v => Math.round(v / n)), rgb = mean.slice(0, 3);
+  rgb.foil = mean.slice(3);
+  return rgb;
 }
 
 /* =====================================================================
@@ -566,8 +747,18 @@ function bury(i, had, r, g, b) {
   if (from < 70) return;                                                 // more of the same colour
   // A second coat over a half-mixed first one: the clean colour below both is the one to keep.
   if (u[o + 3] && from < 0.8 * (Math.abs(u[o] - r) + Math.abs(u[o + 1] - g) + Math.abs(u[o + 2] - b))) return;
-  u[o] = p[q]; u[o + 1] = p[q + 1]; u[o + 2] = p[q + 2]; u[o + 3] = 255;
+  u[o] = p[q]; u[o + 1] = p[q + 1]; u[o + 2] = p[q + 2];
+  u[o + 3] = 128 | (layer.f[i * 2] >> 5) << 3 | layer.f[i * 2 + 1] >> 5;          // the colour, and roughly its metal and glitter
 }
+
+let foiled = false;                               // has any metallic paint been used yet?
+function gild(i, foil, share) {                   // the paint going down changes how metallic this pixel is
+  const f = layer.f, k = i * 2;
+  if (!foil[0] && !foil[1] && !f[k] && !f[k + 1]) return;
+  const grit = Math.random();
+  f[k] = f[k] + (foil[0] - f[k]) * share + grit; f[k + 1] = f[k + 1] + (foil[1] - f[k + 1]) * share + grit;
+}
+const PLAIN = [0, 0];
 
 function newStroke(x, y, press) {      // x and y are in surface pixels from here on
   const rgb = paints() || brush.tool !== 'knife' && brush.paint ? brush.paint.rgb : [128, 128, 128], kind = TOOLS[brush.tool].kind, row = Math.random() * 256 | 0, width = brushWidth() / (surf === painting ? view.k : 1);
@@ -577,6 +768,7 @@ function newStroke(x, y, press) {      // x and y are in surface pixels from her
     half: width / 2 * S,
     gap: SETTINGS.spacing * S * Math.max(0.7, width / 34),
     grooves: Math.pow(width / 34, 0.6),       // wide brushes get more grooves, not fatter ones
+    foil: brush.paint && brush.paint.foil || PLAIN, gotFoil: [0, 0],
     seed: row, wide: 1, fat: 1, end: 0,
     hair: new Float32Array(N + 1), fine: new Float32Array(N + 1), rag: new Float32Array(N + 1),
     col: new Float32Array((N + 1) * 3), base: null,  // base: the colour each bristle was loaded with
@@ -595,6 +787,7 @@ function newStroke(x, y, press) {      // x and y are in surface pixels from her
       s.col[i * 3 + c] = clamp(t > 0 ? v + (255 - v) * t : v * (1 + t), 3, 255);
     }
   }
+  if (s.foil[0] || s.foil[1]) foiled = true;
   s.base = s.col.slice();
   if (s.blends) s.gap = Math.max(S, s.half * 0.17);      // a soft brush needs fewer presses
   if (kind === 6) s.gap = Math.max(S, s.half * 0.28);
@@ -718,6 +911,7 @@ function dab(s, x, y) {
         // cover never passes the brush's own soft edge, so the sides stay smooth
         const more = had + (1 - had) * wet;
         a[i] = Math.max(had, Math.min(more, side));
+        if (foiled) gild(i, s.foil, had < 0.02 ? 1 : wet);
         if (waxy) matt[i] += (255 - matt[i]) * wet; else if (matt[i]) matt[i] *= 1 - wet;
       } else z[i] *= 1 - smear * 0.03;                                    // smudging softens the ridges
       // New paint mixes with what is under it instead of covering it, and the brush
@@ -752,7 +946,7 @@ function scrape(s, i, av, foot, hair, j) {
   if (a[i] < 0.012) a[i] = z[i] = 0;
   if (a[i] < 0.3) layer.u[i * 4 + 3] = 0;
   const got = was - a[i] * z[i], o = j * 4, q = i * 3, p = layer.p;
-  if (got > 0) { s.got[o] += p[q] * got; s.got[o + 1] += p[q + 1] * got; s.got[o + 2] += p[q + 2] * got; s.got[o + 3] += got; }
+  if (got > 0) { s.got[o] += p[q] * got; s.got[o + 1] += p[q + 1] * got; s.got[o + 2] += p[q + 2] * got; s.got[o + 3] += got; s.gotFoil[0] += layer.f[i * 2] * got; s.gotFoil[1] += layer.f[i * 2 + 1] * got; }
 }
 // What came off is now on the blade, streaks and all, ready to spread somewhere else.
 function loadScraped(s) {
@@ -767,6 +961,7 @@ function loadScraped(s) {
     for (let d = -3; d <= 3; d++) if (i + d >= 0 && i + d <= N) { const o = (i + d) * 4, f = 4 - Math.abs(d); v += s.got[o + k] * f; w += s.got[o + 3] * f; }
     streaks[i * 3 + k] = v / w;
   }
+  mean.foil = s.gotFoil.map(v => Math.round(v / sum[3]));
   setOwn(mean, medium === 'pastels' ? 'scraped pastel' : 'scraped paint');
   brush.streaks = streaks; brush.scraped = Math.max(80, far);
 }
@@ -832,6 +1027,7 @@ function waxDab(s, x, y) {
         }
       }
       a[i] = cover;
+      if (foiled) gild(i, s.foil, had < 0.02 ? 1 : Math.min(1, put / cover));
       matt[i] += (255 - matt[i]) * put;
       const lip = Math.exp(-((av - lipAt) ** 2) / lipWide) * (v < 0 ? lipL : lipR) * (0.5 + fray);
       const pile = s.end ? s.end * smooth(0.1, 0.75, u * ahead) * (0.5 + 2 * broad) : 0;       // shoved up where the stroke stops
@@ -859,7 +1055,8 @@ function scratchDab(s, x, y) {
       s.wetted = true;
       const o = i * 4, q = i * 3;
       if (u[o + 3]) {
-        p[q] = u[o]; p[q + 1] = u[o + 1]; p[q + 2] = u[o + 2]; u[o + 3] = 0;
+        p[q] = u[o]; p[q + 1] = u[o + 1]; p[q + 2] = u[o + 2];
+        layer.f[i * 2] = (u[o + 3] >> 3 & 7) * 36.4; layer.f[i * 2 + 1] = (u[o + 3] & 7) * 36.4; u[o + 3] = 0;
         z[i] = Math.min(z[i] * 0.35, 0.3); stamp[i] = strokeNo;
       } else {
         a[i] = Math.min(a[i], clamp((d - 0.75) * 4, 0, 1)); z[i] *= 0.5;
@@ -966,7 +1163,7 @@ function blendDab(s, x, y) {
       const hair = hairs[j] * (1 - e) + hairs[j1] * e, had = a[i];
 
       // what is around this pixel; bare white has no colour, so it is left out
-      let m = 0, sa = 0, sz = 0, r = 0, g = 0, b = 0, lr = 0, lg = 0, lb = 0, sq = 0, top = 0;
+      let m = 0, sa = 0, sz = 0, r = 0, g = 0, b = 0, lr = 0, lg = 0, lb = 0, sq = 0, top = 0, f0 = 0, f1 = 0;
       for (let t = 0; t < 4; t++) {
         let ax = px + TX[t], ay = py + TY[t];
         ax = ax < 0 ? 0 : ax >= W ? W - 1 : ax; ay = ay < 0 ? 0 : ay >= H ? H - 1 : ay;
@@ -974,6 +1171,7 @@ function blendDab(s, x, y) {
         if (w < 0.02) continue;
         const o = k * 3, pr = p[o], pg = p[o + 1], pb = p[o + 2];
         m += w; sa += w; sz += z[k];
+        if (foiled) { f0 += layer.f[k * 2] * w; f1 += layer.f[k * 2 + 1] * w; }
         r += pr * w; g += pg * w; b += pb * w;
         const st = strength(pr, pg, pb); sq += st * w; if (st > top) top = st;
         lr += LN[pr << 4] * w; lg += LN[pg << 4] * w; lb += LN[pb << 4] * w;
@@ -1014,6 +1212,7 @@ function blendDab(s, x, y) {
       }
       p[q] = MIX[0] + dither; p[q + 1] = MIX[1] + dither; p[q + 2] = MIX[2] + dither;
       a[i] = cover;
+      if (foiled && m > 0) gild(i, [f0 / m, f1 / m], fresh ? 1 : spread);
       // level the ridges, but leave faint soft bristle marks
       const level = wax ? sz * 0.25 * (0.52 + 0.95 * hair) + 0.26 * SETTINGS.pastelGrain * SETTINGS.waxBody * cover * (noise(px / S / 0.8, py / S / 0.8) - 0.35) : sz * 0.25 * (0.70 + 0.58 * hair);
       z[i] += (level - z[i]) * soft * power * (fresh ? 1 : wax ? 0.28 : 0.8);
@@ -1208,6 +1407,7 @@ function setView(k, x, y) {
   if (k < 1.03) k = 1;
   view.k = k; view.x = clamp(x, innerWidth * (1 - k), 0); view.y = clamp(y, innerHeight * (1 - k), 0);
   painting.canvas.style.transform = k === 1 ? '' : `translate(${view.x}px,${view.y}px) scale(${k})`;
+  if (tilt.sheets) for (const c of tilt.sheets) c.style.transform = painting.canvas.style.transform;
   const b = $('zoom'), far = k > 1;
   b.classList.toggle('far', far);
   b.querySelector('b').textContent = far ? k.toFixed(1).replace('.0', '') + '×' : '';
@@ -1276,6 +1476,7 @@ function dropTape() {
   draft = null; showDraft();
   if (!t || t.len < 12) { if (t) say('Drag a line to lay the tape'); return; }
   const c = Math.cos(t.angle), n = Math.sin(t.angle);
+  sfx('snap');
   layTape({ x0: t.x0 * S, y0: t.y0 * S, x1: (t.x0 + c * t.len) * S, y1: (t.y0 + n * t.len) * S, len: t.len * S, w: t.w * S, c, n, seed: Math.random() * 200 });
 }
 function flyOff(t) {                             // the strip lifts away
@@ -1373,6 +1574,7 @@ function colourUnderPointer() {
 function takeColour() {
   const rgb = colourUnderPointer();
   if (!rgb) { say('No paint there. Tap a colour'); return; }
+  sfx('drip');
   setTool(lastTool);
   setOwn(rgb, 'your colour'); brush.dose = 1;
 }
@@ -1654,6 +1856,111 @@ function moveBrush(now) {
 }
 
 /* =====================================================================
+   SOUND: everything is made here from noise and a few tones, no files
+   ===================================================================== */
+const sound = { on: true, ac: null, out: null, hiss: null, grit: null, voice: null, x: 0, y: 0, at: 0, from: null };
+try { sound.on = localStorage.getItem('paint-sound') !== 'off'; } catch (_) {}
+$('sound').setAttribute('aria-pressed', sound.on);
+
+function wakeSound() {                           // browsers only allow sound after a touch or a key
+  if (!sound.on) return;
+  if (sound.ac) { if (sound.ac.state !== 'running') sound.ac.resume().catch(() => {}); return; }
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (!Audio) return;
+  const ac = sound.ac = new Audio(), rate = ac.sampleRate, n = rate * 2;
+  const make = fill => { const b = ac.createBuffer(1, n, rate); fill(b.getChannelData(0)); return b; };
+  sound.hiss = make(d => { let low = 0; for (let i = 0; i < n; i++) { const v = Math.random() * 2 - 1; low += (v - low) * 0.25; d[i] = low * 1.3 + v * 0.18; } });
+  // grit: small dry grains with gaps between them, like wax catching on paper
+  sound.grit = make(d => { let level = 0; for (let i = 0; i < n; i++) { if (Math.random() < 420 / rate) level = Math.random() ** 2; level *= 1 - 260 / rate; d[i] = (Math.random() * 2 - 1) * (level * 1.5 + 0.05); } });
+  sound.out = ac.createGain(); sound.out.gain.value = SETTINGS.volume;
+  const guard = ac.createDynamicsCompressor(); sound.out.connect(guard); guard.connect(ac.destination);
+  const layerOf = buffer => {
+    const src = ac.createBufferSource(), tone = ac.createBiquadFilter(), gain = ac.createGain();
+    src.buffer = buffer; src.loop = true; tone.type = 'bandpass'; gain.gain.value = 0;
+    src.connect(tone); tone.connect(gain); gain.connect(sound.out); src.start(0, Math.random());
+    return { src, tone, gain };
+  };
+  sound.voice = { soft: layerOf(sound.hiss), rough: layerOf(sound.grit) };
+  if (ac.state !== 'running') ac.resume().catch(() => {});
+}
+for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, wakeSound, true);
+document.addEventListener('visibilitychange', () => { if (sound.ac) document.hidden ? sound.ac.suspend() : sound.on && sound.ac.resume().catch(() => {}); });
+
+/* What each tool sounds like as it moves: a soft part and a gritty part, each as [pitch, narrowness, loudness]. */
+const RUBS = {
+  flat: [[850, 0.6, 0.55], [2200, 0.7, 0.05]], round: [[1300, 0.8, 0.42], [2600, 0.8, 0.02]], fan: [[1900, 0.5, 0.40], [3400, 0.7, 0.07]],
+  blender: [[620, 0.5, 0.46], [1500, 0.7, 0]], oil: [[420, 0.7, 0.34], [900, 0.8, 0]],
+  knife: [[2900, 2.2, 0.15], [4200, 1.6, 0.22]], spread: [[520, 0.8, 0.5], [1700, 1, 0.05]],
+  stick: [[1500, 0.7, 0.07], [2700, 0.7, 0.62]], side: [[900, 0.6, 0.14], [1900, 0.6, 0.66]], stump: [[560, 0.6, 0.44], [1300, 0.7, 0.10]],
+  scratch: [[4200, 1.5, 0.07], [5200, 1.2, 0.34]], tape: [[1500, 1, 0.05], [1700, 0.9, 0.55]]
+};
+function rub(now) {                              // once a frame: louder and brighter the faster the hand moves
+  const { ac, voice } = sound, dt = Math.max(4, now - sound.at);
+  let key = null, x = 0, y = 0;
+  if (stroke) {
+    key = brush.tool === 'knife' ? stroke.scrapes ? 'knife' : 'spread' : brush.tool === 'blender' && medium === 'pastels' ? 'stump' : brush.tool;
+    x = stroke.hx / S * surf.k; y = stroke.hy / S * surf.k;
+  } else if (draft) { key = 'tape'; x = draft.x1 * view.k; y = draft.y1 * view.k; }
+  const speed = key && sound.from === key ? Math.hypot(x - sound.x, y - sound.y) / dt : 0;
+  sound.x = x; sound.y = y; sound.at = now; sound.from = key;
+  if (!ac || !sound.on || ac.state !== 'running') return;
+  const parts = key && RUBS[key], loud = parts ? Math.min(1, speed / 1.3) ** 0.65 : 0, t = ac.currentTime;
+  if (loud === 0 && sound.quiet) return;
+  sound.quiet = loud === 0;
+  [voice.soft, voice.rough].forEach((v, k) => {
+    v.gain.gain.setTargetAtTime(parts ? parts[k][2] * loud * (stroke ? 0.6 + 0.4 * stroke.press : 1) : 0, t, loud ? 0.03 : 0.05);
+    if (!parts || !loud) return;
+    v.tone.frequency.setTargetAtTime(parts[k][0] * (0.75 + 0.5 * loud), t, 0.04);
+    v.tone.Q.value = parts[k][1];
+    v.src.playbackRate.setTargetAtTime(0.8 + 0.45 * loud, t, 0.05);
+  });
+}
+
+// Short sounds. A burst is filtered noise that slides from one pitch to another; a note is a plain tone.
+function burst(buffer, at, long, from, to, loud, q = 1, rise = 0.004) {
+  const { ac, out } = sound, t = ac.currentTime + at, src = ac.createBufferSource(), tone = ac.createBiquadFilter(), g = ac.createGain();
+  src.buffer = buffer; src.loop = true; tone.type = 'bandpass'; tone.Q.value = q;
+  tone.frequency.setValueAtTime(from, t); tone.frequency.exponentialRampToValueAtTime(to, t + long);
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(loud, t + rise); g.gain.exponentialRampToValueAtTime(0.0008, t + long);
+  src.connect(tone); tone.connect(g); g.connect(out); src.start(t, Math.random()); src.stop(t + long + 0.02);
+}
+function note(at, long, from, to, loud, type = 'sine') {
+  const { ac, out } = sound, t = ac.currentTime + at, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + long);
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(loud, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0005, t + long);
+  o.connect(g); g.connect(out); o.start(t); o.stop(t + long + 0.02);
+}
+const SFX = {
+  dip() { note(0, 0.13, 190, 420, 0.22); burst(sound.hiss, 0, 0.16, 500, 1100, 0.35, 0.8, 0.02); },                       // a wet blip
+  stick() { note(0, 0.05, 900, 620, 0.16, 'triangle'); burst(sound.grit, 0, 0.07, 2600, 1800, 0.5); },                       // a stick knocking in its box
+  metal() { for (const [f, l] of [[1760, 0.09], [2637, 0.06], [4186, 0.035]]) note(0, 0.7, f, f * 0.998, l); },              // a thin ting
+  glitter() { for (let i = 0; i < 9; i++) note(i * 0.035 + Math.random() * 0.02, 0.28, 2400 + Math.random() * 3600, 2400 + Math.random() * 3600, 0.035); burst(sound.hiss, 0, 0.35, 6000, 8500, 0.12, 0.7, 0.03); },
+  wood() { note(0, 0.07, 420, 260, 0.24, 'triangle'); burst(sound.hiss, 0, 0.04, 1500, 700, 0.3); },
+  tick() { note(0, 0.035, 1300, 900, 0.10, 'triangle'); },
+  cloth() { burst(sound.hiss, 0, 0.26, 900, 2200, 0.5, 0.6, 0.07); burst(sound.hiss, 0.22, 0.3, 2000, 700, 0.42, 0.6, 0.06); },
+  blow() { burst(sound.hiss, 0, 0.9, 500, 1300, 0.55, 0.5, 0.3); },
+  paper() { burst(sound.grit, 0, 0.22, 1800, 4200, 0.7, 0.6, 0.03); burst(sound.hiss, 0.05, 0.25, 2500, 1400, 0.25, 0.6, 0.05); },
+  drip() { note(0, 0.09, 520, 1250, 0.2); note(0.1, 0.07, 700, 1500, 0.08); },
+  chime() { [784, 988, 1319].forEach((f, i) => note(i * 0.09, 0.6, f, f, 0.11)); },
+  snap() { burst(sound.grit, 0, 0.05, 2200, 3800, 1.3, 0.8); note(0, 0.05, 260, 130, 0.3, 'triangle'); },
+  peel(long = 300) {                                                                                                         // little rips, faster and higher, and a pop at the end
+    const time = clamp(long / 900, 0.35, 0.9);
+    for (let t = 0; t < time; t += 0.02 + Math.random() * 0.022) { const k = t / time; burst(sound.grit, t, 0.05, 1100 + 1900 * k, 1500 + 2600 * k, 0.55 + 0.5 * Math.random(), 1.1, 0.003); }
+    burst(sound.hiss, 0, time, 900, 3200, 0.28, 0.9, 0.06);
+    note(time, 0.07, 300, 720, 0.26); burst(sound.grit, time, 0.06, 3000, 5000, 0.9);
+  }
+};
+function sfx(name, ...more) { if (sound.on && sound.ac) SFX[name](...more); }        // returns nothing, so it can go before ||
+function toggleSound() {
+  sound.on = !sound.on;
+  $('sound').setAttribute('aria-pressed', sound.on);
+  try { localStorage.setItem('paint-sound', sound.on ? 'on' : 'off'); } catch (_) {}
+  if (sound.on) { wakeSound(); sfx('drip'); }
+  if (sound.ac && !sound.on) for (const v of Object.values(sound.voice)) v.gain.gain.setTargetAtTime(0, sound.ac.currentTime, 0.02);
+  say(sound.on ? 'Sounds on' : 'Sounds off');
+}
+
+/* =====================================================================
    TIN, TOOLBAR AND KEYBOARD
    ===================================================================== */
 // Each well shows its own piece of paints.webp, cut from the original tin.
@@ -1664,6 +1971,7 @@ function buildTin() {
     b.style.setProperty('--c', paint.hex);
     b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.setAttribute('aria-pressed', 'false');
     if (i < 12) { b.style.setProperty('--at', i / 11 * 100 + '%'); pans.append(b); }
+    else if (paint.foil[0]) { b.className = paint.foil[1] ? 'foil glitter' : 'foil'; pans.append(b); }
     else { b.className = 'white'; pans.prepend(b); }           // white has the tall well on the left
     b.addEventListener('click', () => {
       dipAt = performance.now();
@@ -1675,6 +1983,7 @@ function buildTin() {
 let lastTool = 'flat', beforeBlender = 'flat';
 function choose(paint, button) {
   dip(paint);
+  sfx(paint.foil && paint.foil[1] > 60 ? 'glitter' : paint.foil && paint.foil[0] > 60 ? 'metal' : medium === 'pastels' ? 'stick' : 'dip');
   if (brush.tool === 'knife') brush.loaded = true;
   else if (!lays(brush.tool)) brush.tool = lastTool;
   pressed(button); refresh();
@@ -1727,7 +2036,7 @@ function toggleBlender() {                         // a second press goes back t
 
 /* Your own colours: mixed on the palette or taken with the eyedropper. */
 function setOwn(rgb, name) {
-  brush.paint = { name, rgb, own: true, hex: '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('') };
+  brush.paint = { name, rgb, own: true, foil: rgb.foil || PLAIN, hex: '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('') };
   brush.left = SETTINGS.paintLasts; brush.streaks = brush.scraped = null;
   if (brush.tool === 'knife') brush.loaded = true;
   pressed(null); refresh();
@@ -1753,7 +2062,7 @@ function togglePalette(open = $('palette').hidden) {
 function cleanPalette() {
   finishStroke();
   use(palette);
-  layer.z.fill(0); layer.a.fill(0); layer.p.fill(0); layer.m.fill(0); layer.u.fill(0);
+  layer.z.fill(0); layer.a.fill(0); layer.p.fill(0); layer.m.fill(0); layer.f.fill(0); layer.u.fill(0);
   markDirty(0, 0, layer.w, layer.h);
   use(painting);
 }
@@ -1820,14 +2129,15 @@ function save() {
     link.download = `painting-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.png`;
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-    say('Painting saved');
+    say('Painting saved'); sfx('chime');
   }, 'image/png');
 }
 
-$('undo').addEventListener('click', () => travel(undoStack, redoStack));
-$('redo').addEventListener('click', () => travel(redoStack, undoStack));
+$('undo').addEventListener('click', () => sfx('tick') || travel(undoStack, redoStack));
+$('redo').addEventListener('click', () => sfx('tick') || travel(redoStack, undoStack));
 const toolButtons = [...document.querySelectorAll('[data-tool]')];
 for (const b of toolButtons) b.addEventListener('click', () => b.dataset.tool === 'blender' ? toggleBlender() : setTool(b.dataset.tool));
+for (const b of document.querySelectorAll('.tools button, [data-set]')) b.addEventListener('click', () => sfx('wood'));
 /* ---------- dark mode ---------- */
 function setTheme(dark) {
   finishStroke();
@@ -1841,11 +2151,11 @@ function setTheme(dark) {
   use(painting);
 }
 const isDark = () => ground === THEMES.dark;
-$('theme').addEventListener('click', () => setTheme(!isDark()));
-$('dry').addEventListener('click', letDry);
+$('theme').addEventListener('click', () => sfx('tick') || setTheme(!isDark()));
+$('dry').addEventListener('click', () => { sfx('blow'); letDry(); });
 $('showPalette').addEventListener('click', () => togglePalette());
-$('cleanPalette').addEventListener('click', cleanPalette);
-$('wipe').addEventListener('click', wipe);
+$('cleanPalette').addEventListener('click', () => { sfx('cloth'); cleanPalette(); });
+$('wipe').addEventListener('click', () => { sfx('cloth'); wipe(); });
 $('save').addEventListener('click', save);
 $('down').addEventListener('click', putDown);
 $('size').addEventListener('input', e => setSize(+e.target.value));
@@ -1863,7 +2173,7 @@ for (const p of PAPERS) {
   const b = document.createElement('button'), label = p.name[0].toUpperCase() + p.name.slice(1) + ' paper';
   b.type = 'button'; b.dataset.paper = p.name; b.title = label; b.setAttribute('aria-label', label);
   b.style.background = p.ground ? `rgb(${p.ground})` : 'var(--surface)';
-  b.addEventListener('click', () => { setPaper(p.name); openPapers(false); say(label); });
+  b.addEventListener('click', () => { sfx('paper'); setPaper(p.name); openPapers(false); say(label); });
   $('papers').append(b);
 }
 { let was = 'plain'; try { was = localStorage.getItem('paint-paper') || was; } catch (_) {} setPaper(was); }
@@ -1871,6 +2181,9 @@ $('paper').addEventListener('click', () => openPapers());
 function toggleTape() { setTool(brush.tool === 'tape' ? lastTool : 'tape'); }
 $('tape').addEventListener('click', toggleTape);
 $('peel').addEventListener('click', peelTape);
+$('tilt').addEventListener('click', toggleTilt);
+$('sound').addEventListener('click', toggleSound);
+addEventListener('pointermove', e => { if (tilt.on && !tilt.sensed && e.pointerType === 'mouse') aim(e.clientX / innerWidth * 2 - 1, e.clientY / innerHeight * 2 - 1); });
 $('zoom').addEventListener('click', () => view.k > 1 ? setView(1, 0, 0) : zoomStep(2));
 addEventListener('wheel', e => {
   const over = e.target === painting.canvas, zooms = e.ctrlKey || e.metaKey;
@@ -1891,6 +2204,8 @@ addEventListener('keydown', e => {
   else if (!cmd && k === '-') zoomStep(1 / 1.5);
   else if (!cmd && k === '0') setView(1, 0, 0);
   else if (!cmd && !e.altKey && k === 'a') toggleTape();
+  else if (!cmd && !e.altKey && k === 'l') toggleTilt();
+  else if (!cmd && !e.altKey && k === 'q') toggleSound();
   else if (cmd && k === 'z') { e.preventDefault(); e.shiftKey ? travel(redoStack, undoStack) : travel(undoStack, redoStack); }
   else if (cmd && k === 'y') { e.preventDefault(); travel(redoStack, undoStack); }
   else if (cmd && k === 's') { e.preventDefault(); save(); }
@@ -1909,8 +2224,10 @@ function frame(now) {
   if (stroke && !queue.length && ++quiet > 2) catchUp();
   const was = surf;
   for (const t of [painting, palette]) { use(t); redraw(); }
+  use(painting); moveLight(now);
   use(was);
   moveBrush(now);
+  rub(now);
   updateStatus(now);
   requestAnimationFrame(frame);
 }
