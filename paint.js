@@ -23,6 +23,7 @@ const SETTINGS = {
   pastelSoftness: 0.75,  // how soft the light on the pastel is: 0 = crisp, like the oil paint, 1 = very soft
   waxBody: 1,            // how thick the pastel builds up: 0.5 = thin, 1 = waxy, 2 = like candle wax
   metal: 1,             // how brightly gold, silver and copper reflect
+  metalTexture: 0.8,    // how much the brush marks show in the metals: 0 = perfectly flat, 2 = strong
   glitter: 1,           // how brightly glitter flashes
   volume: 0.8,          // loudness of the sounds, 0 to 1
   maxZoom: 6,            // how far you can zoom in
@@ -317,10 +318,10 @@ const RGB = [0, 0, 0];
 function metal(r, g, b, nx, ny, X, Y, fm, fg) {
   const A = X * 0.829 + Y * 0.559, B = Y * 0.829 - X * 0.559;       // turned, so no rows or columns show
   if (fm > 0.01) {
-    // smooth, flat metal: brush lines are left out and only real edges catch the light. A wide band of light
+    // smooth metal: the brush lines are only a faint hint, and real edges catch the light. A wide band of light
     // crosses it, with faint clouds where the leaf is not quite flat
     const cloud = (noise(A / 13, B / 13 + 70) - 0.5) * 0.5 + (noise(A / 5, B / 5) - 0.5) * 0.32;
-    const steep = Math.sqrt(nx * nx + ny * ny), only = 0.5 * smooth(1.3, 3, steep);
+    const steep = Math.sqrt(nx * nx + ny * ny), only = SETTINGS.metalTexture / (1 + steep * 0.8) + 0.4 * smooth(1.3, 3, steep);
     const mx = nx * only + cloud, my = ny * only + (noise(A / 11 + 90, B / 11) - 0.5) * 0.3, face = -(mx * 0.65 + my * 0.75);
     const sweep = 0.5 + 0.5 * Math.cos((X + Y * 0.62) / 70 + face * 0.7), band = sweep * sweep * sweep;
     const env = clamp(0.86 + 0.26 * face, 0.78, 1.1) + band * 0.24, hot = clamp(env - 1, 0, 0.8) * SETTINGS.metal;
