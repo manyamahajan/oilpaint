@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 21c5-9 14-13 24-12-2 9-12 15-24 12z' fill='%231c3fae'/%3E%3C/svg%3E">
 <script>try { if (localStorage.getItem('paint-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (_) {}</script>
-<link rel="stylesheet" href="style.css?v=4eafde53">
+<link rel="stylesheet" href="style.css?v=dab37fbf">
 </head>
 <body>
 <canvas id="surface" role="img" aria-label="Painting surface. Pick a paint, then drag to paint."></canvas>
@@ -42,6 +42,7 @@
     <button type="button" id="paper" aria-label="Paper colour" title="Paper colour" aria-expanded="false" aria-controls="papers"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.500h8.500L19 8v12.500H6z"/><path d="M14.500 3.500V8H19"/></svg></button>
     <button type="button" id="tape" aria-label="Masking tape: drag to lay a strip" title="Masking tape: drag to lay a strip (A)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.500" cy="11" r="7.500"/><circle cx="10.500" cy="11" r="3.200"/><path d="M10.500 18.500h10l-1.200-1.600 1.200-1.600h-4"/></svg></button>
     <button type="button" id="zoom" aria-label="Zoom in" title="Zoom in (+), or pinch with two fingers"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5 5M10.500 7.800v5.400M7.800 10.500h5.400"/></svg><b></b></button>
+    <button type="button" id="fold" aria-label="Minimise the paints and tools" title="Minimise the paints and tools (H)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="shut" d="m6.500 6 5.500 5.500L17.500 6M6.500 12.500 12 18l5.500-5.500"/><path class="open" d="m6.500 11.500 5.500-5.500 5.500 5.500M6.500 18l5.500-5.500 5.500 5.500"/></svg></button>
     <button type="button" id="sound" aria-label="Sounds" title="Sounds (Q)" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/><path class="loud" d="M15 9.200a4 4 0 0 1 0 5.600M17.600 6.700a7.500 7.500 0 0 1 0 10.600"/><path class="hush" d="m15.500 9.700 4.600 4.600M20.100 9.700l-4.600 4.600"/></svg></button>
   </div>
 </div>
@@ -73,6 +74,8 @@
 </div>
 </div>
 
+<button type="button" class="tab" id="showTools" aria-label="Show the tools" title="Show the tools" hidden><b>Tools</b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5"/></svg></button>
+<button type="button" class="tab" id="showPaints" aria-label="Show the colours" title="Show the colours" hidden><i></i><b>Colours</b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5"/></svg></button>
 <div class="tin" id="tin" role="group" aria-label="Paint tin"><div class="pans" id="pans"></div></div>
 
 <div id="brush" aria-hidden="true"><canvas id="brushArt"></canvas></div>
@@ -81,6 +84,6 @@
 <div id="ghost" class="strip" aria-hidden="true" hidden></div>
 
 <noscript>This painting app needs JavaScript.</noscript>
-<script src="paint.js?v=4eafde53"></script>
+<script src="paint.js?v=dab37fbf"></script>
 </body>
 </html>

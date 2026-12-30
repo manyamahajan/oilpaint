@@ -69,7 +69,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 }
 .toolbar { display: flex; align-items: center; gap: 10px; touch-action: manipulation; }
 .toolbar > * { height: 50px; border-radius: 25px; background: var(--panel); box-shadow: var(--lift); pointer-events: auto; }
-.painting .toolbar > *, .painting .tin, .painting .tools button, .painting .medium button, .painting .side, .painting .palette header, .painting .mixes { pointer-events: none; }
+.painting .toolbar > *, .painting .tin, .painting .tools button, .painting .medium button, .painting .side, .painting .tab, .painting .palette header, .painting .mixes { pointer-events: none; }
 
 .readout { position: relative; display: flex; align-items: center; gap: 11px; padding: 0 20px 0 13px; min-width: 0; }
 .readout::before { content: ""; flex: none; width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 32% 28%, rgba(255,255,255,.5), transparent 45%) var(--now, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 22%, transparent); }
@@ -204,6 +204,24 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 [data-medium="pastels"] .pans button.foil::before { background: linear-gradient(115deg, rgba(255,255,255,0) 12%, rgba(255,255,255,.8) 34%, rgba(40,20,0,.25) 60%, rgba(255,255,255,.35) 85%), linear-gradient(180deg, var(--c) 58%, #f6efe1 58%); }
 [data-medium="pastels"] .pans button.glitter::before { background: radial-gradient(circle, #fff 0 .7px, transparent 1.1px) 0 0 / 6px 5px, linear-gradient(90deg, rgba(0,0,0,.2), transparent 40%, rgba(0,0,0,.3)), linear-gradient(180deg, var(--c) 58%, #f6efe1 58%); }
 
+/* ---------- minimised: small tabs in the corners ---------- */
+.desk, .tin { transition: transform .28s cubic-bezier(.3,.8,.3,1), visibility 0s; }
+.fold-tools .desk, .fold-paints .tin { transform: translateY(calc(100% + 60px)); visibility: hidden; transition: transform .28s ease-in, visibility 0s .28s; }
+.fold-tools .desk * { visibility: hidden; pointer-events: none; }
+.tab {
+  position: fixed; z-index: 2; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px 0 16px; border-radius: 22px;
+  bottom: calc(var(--edge) + env(safe-area-inset-bottom)); background: var(--wood); color: var(--wood-ink); box-shadow: var(--wood-lift); touch-action: manipulation;
+}
+.tab[hidden] { display: none; }
+.tab b { font-weight: 650; }
+.tab i { width: 24px; height: 24px; margin-left: -6px; border-radius: 50%; background: radial-gradient(circle at 32% 28%, rgba(255,255,255,.5), transparent 45%) var(--now, transparent); box-shadow: 0 0 0 2px var(--chip); }
+.tab svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tab:hover { filter: brightness(1.06); }
+#showTools { left: calc(var(--edge) + env(safe-area-inset-left)); }
+#showPaints { right: calc(var(--edge) + env(safe-area-inset-right)); }
+#fold[aria-pressed="false"] .open, #fold[aria-pressed="true"] .shut { display: none; }
+@media (prefers-reduced-motion: reduce) { .desk, .tin, .fold-tools .desk, .fold-paints .tin { transition: none; } }
+
 /* ---------- iPads and small laptops: the palette stands above the shelf ---------- */
 @media (max-width: 1240px) {
   .desk { flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -262,6 +280,9 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   .tin { padding: 9px; border-radius: 16px; }
   .pans { gap: 6px; }
   .desk { right: 8px; bottom: calc(var(--tin-h) + 14px + env(safe-area-inset-bottom)); }
+  #showTools { bottom: calc(var(--tin-h) + 16px + env(safe-area-inset-bottom)); }
+  .fold-paints #showTools { bottom: calc(var(--edge) + env(safe-area-inset-bottom)); }
+  .fold-paints .desk { bottom: calc(var(--edge) + 52px + env(safe-area-inset-bottom)); }
   .palette { width: 244px; }
   .slab { width: 220px; height: 122px; }
   .mixes { gap: 5px; height: 27px; }

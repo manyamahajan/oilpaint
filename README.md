@@ -48,3 +48,5 @@ pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 
 - **Metals and glitter**: gold, silver and copper leaf, and gold, rose, ice and violet glitter, in both oil paint and pastel. `metal` and `glitter` in `SETTINGS` set how bright they are.
 - **Sounds** (`Q`): made in the browser from noise and tones, with no audio files. `volume` sets the loudness.
+
+**Minimise** (`H`): folds the paint box and the tools into two small tabs. Tap a tab to bring one back.

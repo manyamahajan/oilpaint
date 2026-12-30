@@ -1457,7 +1457,7 @@ function takeColour() {
 function track(e) {
   if (pointer.id !== null && e.pointerId !== pointer.id) return;
   pointer.x = e.clientX; pointer.y = e.clientY; pointer.type = e.pointerType;
-  pointer.inside = pointer.id !== null || !(e.target.closest && e.target.closest('.toolbar, .tools button, .medium, .side, .palette header, .mixes'));
+  pointer.inside = pointer.id !== null || !(e.target.closest && e.target.closest('.toolbar, .tools button, .medium, .side, .tab, .palette header, .mixes'));
 }
 addEventListener('pointermove', track);
 addEventListener('pointerdown', track);
@@ -1868,6 +1868,8 @@ function refresh() {
   $('size').setAttribute('aria-valuetext', Math.round(brushWidth()) + ' pixels');
   drawBrush(); drawShelf(); updateButtons(); shown.text = '';
   const rgb = onBrush();
+  const held = document.querySelector(`.tools [data-tool="${brush.tool}"]:not([data-only="${medium === 'oils' ? 'pastels' : 'oils'}"]) span`);
+  $('showTools').firstElementChild.textContent = held ? held.textContent : 'Tools';
   document.body.style.setProperty('--now', rgb ? `rgb(${rgb})` : 'transparent');
 }
 function setTool(tool) {
@@ -2043,6 +2045,23 @@ function setPaper(name) {
   try { localStorage.setItem('paint-paper', paper.name); } catch (_) {}
   if (layer) markDirty(0, 0, layer.w - 1, layer.h - 1);
 }
+/* ---------- minimise ----------
+   The shelf and the paint box fold down into small tabs, together or one at a time. */
+const folded = { tools: false, paints: false };
+function fold(what) {
+  Object.assign(folded, what);
+  document.body.classList.toggle('fold-tools', folded.tools);
+  document.body.classList.toggle('fold-paints', folded.paints);
+  $('showTools').hidden = !folded.tools; $('showPaints').hidden = !folded.paints;
+  const both = folded.tools && folded.paints, label = (both ? 'Bring back' : 'Minimise') + ' the paints and tools';
+  $('fold').setAttribute('aria-pressed', both); $('fold').setAttribute('aria-label', label); $('fold').title = label + ' (H)';
+  try { localStorage.setItem('paint-folded', JSON.stringify(folded)); } catch (_) {}
+}
+function toggleFold() { const both = !(folded.tools && folded.paints); sfx('wood'); fold({ tools: both, paints: both }); }
+$('fold').addEventListener('click', toggleFold);
+$('showTools').addEventListener('click', () => { sfx('wood'); fold({ tools: false }); toolButtons.find(b => b.dataset.tool === brush.tool && b.offsetParent)?.focus({ preventScroll: true }); });
+$('showPaints').addEventListener('click', () => { sfx('wood'); fold({ paints: false }); $('tin').querySelector('button').focus({ preventScroll: true }); });
+try { const was = JSON.parse(localStorage.getItem('paint-folded')); if (was) fold({ tools: !!was.tools, paints: !!was.paints }); } catch (_) {}
 function openPapers(open = $('papers').hidden) { $('papers').hidden = !open; $('paper').setAttribute('aria-expanded', open); }
 for (const p of PAPERS) {
   const b = document.createElement('button'), label = p.name[0].toUpperCase() + p.name.slice(1) + ' paper';
@@ -2079,12 +2098,13 @@ addEventListener('keydown', e => {
   else if (!cmd && k === '0') setView(1, 0, 0);
   else if (!cmd && !e.altKey && k === 'a') toggleTape();
   else if (!cmd && !e.altKey && k === 'q') toggleSound();
+  else if (!cmd && !e.altKey && k === 'h') toggleFold();
   else if (cmd && k === 'z') { e.preventDefault(); e.shiftKey ? travel(redoStack, undoStack) : travel(undoStack, redoStack); }
   else if (cmd && k === 'y') { e.preventDefault(); travel(redoStack, undoStack); }
   else if (cmd && k === 's') { e.preventDefault(); save(); }
   else if (!cmd && !e.altKey && k === 'b') toggleBlender();
   else if (!cmd && !e.altKey && KEYS[k]) setTool(KEYS[k]);
-  else if (!cmd && !e.altKey && k === 'm') { if (medium === 'oils') togglePalette(); }
+  else if (!cmd && !e.altKey && k === 'm') { if (medium === 'oils') { if (folded.tools) { fold({ tools: false }); togglePalette(true); } else togglePalette(); } }
   else if (!cmd && !e.altKey && k === 'p') setMedium(medium === 'oils' ? 'pastels' : 'oils');
   else if (!cmd && !e.altKey && k === 'd') setTheme(!isDark());
   else if (!cmd && (k === '[' || k === ']')) setSize(brush.size + (k === ']' ? 4 : -4));
