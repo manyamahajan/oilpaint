@@ -39,7 +39,7 @@ const PAINTS = [
   ['leaf green', '#86a83a'], ['brown', '#8f5628'], ['ink black', '#1c1d21'],
   ['white', '#fbfaf6'],
   // the last two numbers: how much metal, and how much glitter, is in the paint
-  ['gold leaf', '#dba63a', 255, 0], ['silver leaf', '#adb3bb', 255, 0], ['copper leaf', '#c87a52', 255, 0],
+  ['gold leaf', '#dba63a', 255, 0], ['silver leaf', '#c2c7cd', 255, 0], ['copper leaf', '#c87a52', 255, 0],
   ['gold glitter', '#d9a02c', 60, 255], ['rose glitter', '#d9487e', 30, 255], ['ice glitter', '#b9cfe0', 60, 255], ['violet glitter', '#6a45b8', 30, 255]
 ].map(([name, hex, metal = 0, glitter = 0]) => ({
   name, hex, foil: [metal, glitter], rgb: [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
@@ -312,17 +312,19 @@ function makeWeave() {
 }
 let relief = new Float32Array(0), wetRelief, coverage;
 const RGB = [0, 0, 0];
-/* Metal and glitter. Metal is smooth and bright: its shine follows the brush marks, over a slow, soft sheen.
+/* Metal and glitter. Metal is satin, like brushed leaf, with a wide band of light across it and faint clouds in it.
    Glitter is thousands of flat flecks, each facing its own way, and only the few that face the light flash. */
 function metal(r, g, b, nx, ny, X, Y, fm, fg) {
   const A = X * 0.829 + Y * 0.559, B = Y * 0.829 - X * 0.559;       // turned, so no rows or columns show
   if (fm > 0.01) {
-    const face = -(nx * 0.65 + ny * 0.75) / Math.sqrt(1 + (nx * nx + ny * ny) * 0.8);          // how far it leans to the light
-    const sheen = noise(A / 46, B / 120 + 70), glow = clamp(face, 0, 1);
-    const env = clamp(0.95 + 0.62 * face + 0.14 * (sheen - 0.5), 0.68, 1.25), hot = (glow * 0.35 + glow * glow * 1.1 + smooth(0.45, 0.95, sheen) * (0.34 + 0.9 * glow)) * SETTINGS.metal;
-    r += (RGB[0] * env + (255 - RGB[0] * 0.6) * hot * 0.75 - r) * fm;
-    g += (RGB[1] * env + (248 - RGB[1] * 0.6) * hot * 0.7 - g) * fm;
-    b += (RGB[2] * env + (225 - RGB[2] * 0.6) * hot * 0.55 - b) * fm;
+    // brushed, satin metal: a wide band of light, and faint clouds where the leaf is not quite flat
+    const cloud = (noise(A / 13, B / 13 + 70) - 0.5) * 0.5 + (noise(A / 5, B / 5) - 0.5) * 0.32;
+    const mx = nx * 0.8 + cloud, my = ny * 0.8 + (noise(A / 11 + 90, B / 11) - 0.5) * 0.3, face = -(mx * 0.65 + my * 0.75);
+    const sweep = 0.5 + 0.5 * Math.cos((X + Y * 0.62) / 70 + face * 0.7), band = sweep * sweep * sweep;
+    const env = clamp(0.79 + 0.42 * face, 0.66, 1.15) + band * 0.3, hot = clamp(env - 1, 0, 0.8) * SETTINGS.metal;
+    r += (r * 0.12 + RGB[0] * env * 0.9 + hot * hot * 250 - r) * fm;
+    g += (g * 0.12 + RGB[1] * env * 0.9 + hot * hot * 235 - g) * fm;
+    b += (b * 0.12 + RGB[2] * env * 0.9 + hot * hot * 190 - b) * fm;
   }
   if (fg > 0.02) for (let coat = 0; coat < 2; coat++) {              // fine glitter, with bigger flecks scattered over it
     const cell = coat ? 3.1 : 1.45, P = (coat ? B + 500 : A) / cell, row = Math.floor(P), Q = (coat ? A : B) / cell + NOISE[(row * 911) & 65535] * 7, col = Math.floor(Q);
