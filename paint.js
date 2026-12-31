@@ -34,11 +34,11 @@ const SETTINGS = {
 };
 
 const PAINTS = [
-  ['lemon yellow', '#f2d532'], ['ochre', '#e09f1e'], ['orange', '#e8602a'],
-  ['crimson', '#c4262b'], ['magenta', '#a22c62'], ['violet', '#5b3590'],
-  ['ultramarine', '#1c3fae'], ['sky blue', '#3f9ad6'], ['emerald', '#1f8264'],
-  ['leaf green', '#86a83a'], ['brown', '#8f5628'], ['ink black', '#1c1d21'],
-  ['white', '#fbfaf6'],
+  // in the order they sit in the box; all but ochre and brown are matched to a printed colour chart
+  ['white', '#ffffff'], ['lemon yellow', '#ffe320'], ['ochre', '#e09f1e'], ['orange', '#e86e23'],
+  ['warm red', '#ef432f'], ['bright red', '#ec3138'], ['crimson', '#c9232d'], ['magenta', '#cb2160'],
+  ['ink black', '#050506'], ['brown', '#8f5628'], ['bright green', '#02b355'], ['emerald', '#06634e'],
+  ['sky blue', '#098dd7'], ['ultramarine', '#021489'], ['violet', '#622f8e'], ['purple', '#a63d9a'],
   // the last two numbers: how much metal, and how much glitter, is in the paint
   ['gold leaf', '#dba63a', 255, 0], ['silver leaf', '#c2c7cd', 255, 0], ['copper leaf', '#c87a52', 255, 0],
   ['gold glitter', '#d9a02c', 60, 255], ['rose glitter', '#d9487e', 30, 255], ['ice glitter', '#b9cfe0', 60, 255], ['violet glitter', '#6a45b8', 30, 255]
@@ -1838,16 +1838,16 @@ function toggleSound() {
 /* =====================================================================
    TIN, TOOLBAR AND KEYBOARD
    ===================================================================== */
-// Each well shows its own piece of paints.webp, cut from the original tin.
+// Each well shows its own piece of paints.webp: the brush marks from the original tin, in the exact paint colour.
 function buildTin() {
   const pans = $('pans');
   PAINTS.forEach((paint, i) => {
     const b = document.createElement('button'), label = paint.name[0].toUpperCase() + paint.name.slice(1);
     b.style.setProperty('--c', paint.hex);
     b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.setAttribute('aria-pressed', 'false');
-    if (i < 12) { b.style.setProperty('--at', i / 11 * 100 + '%'); pans.append(b); }
-    else if (paint.foil[0]) { b.className = paint.foil[1] ? 'foil glitter' : 'foil'; pans.append(b); }
-    else { b.className = 'white'; pans.prepend(b); }           // white has the tall well on the left
+    if (paint.foil[0]) b.className = paint.foil[1] ? 'foil glitter' : 'foil';
+    else b.style.setProperty('--at', i / 15 * 100 + '%');
+    pans.append(b);
     b.addEventListener('click', () => {
       dipAt = performance.now();
       choose(paint, b);

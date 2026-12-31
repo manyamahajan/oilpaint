@@ -15,7 +15,7 @@
   --wood-ink: #3a2714;
   --wood-lift: 0 1px 1px rgba(60,40,20,.5), 0 12px 24px rgba(60,40,20,.3);
   --chip: #fffaf0;
-  --tin: 420px; --tin-h: 230px;
+  --tin: 460px; --tin-h: 230px;
   --edge: 16px;
   --plank: 58px;        /* the shelf's board */
   --stand: 182px;       /* how far the tools stand up from it */
@@ -177,9 +177,9 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   right: calc(var(--edge) + env(safe-area-inset-right)); bottom: calc(var(--edge) + env(safe-area-inset-bottom));
   background: var(--wood); box-shadow: var(--wood-lift); touch-action: manipulation;
 }
-.pans { display: grid; grid-template: repeat(2, minmax(0, 1fr)) minmax(0, .78fr) / repeat(7, minmax(0, 1fr)); gap: 8px; height: 100%; }
-.pans button { position: relative; border-radius: 9px; background: url(assets/paints.webp) var(--at, 0) 0 / 1200% 100% no-repeat; box-shadow: 0 1px 0 rgba(255,240,215,.55); transition: transform .15s; }
-.pans button.white { grid-row: span 2; background: url(assets/white.webp) center / 100% 100% no-repeat; }
+.pans { display: grid; grid-template: repeat(2, minmax(0, 1fr)) minmax(0, .78fr) / repeat(8, minmax(0, 1fr)); gap: 8px; height: 100%; }
+.pans button { position: relative; border-radius: 9px; background: url(assets/paints.webp?v=2) var(--at, 0) 0 / 1600% 100% no-repeat; box-shadow: 0 1px 0 rgba(255,240,215,.55); transition: transform .15s; }
+.pans button:nth-child(17) { grid-column: span 2; }        /* gold leaf gets a wide well */
 /* gold, silver, copper and the glitters, along the bottom */
 .pans button.foil { background: linear-gradient(115deg, rgba(255,255,255,.1) 8%, rgba(255,255,255,.75) 27%, rgba(255,255,255,0) 44%, rgba(40,20,0,.32) 62%, rgba(255,255,255,.5) 82%, rgba(40,20,0,.2)), var(--c); }
 .pans button.glitter { background: radial-gradient(circle, #fff 0 .7px, transparent 1.1px) 0 0 / 9px 7px, radial-gradient(circle, rgba(255,255,255,.85) 0 .6px, transparent 1px) 4px 3px / 7px 11px, radial-gradient(circle, rgba(0,0,0,.3) 0 .8px, transparent 1.2px) 2px 5px / 5px 6px, var(--c); }
@@ -191,14 +191,13 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .pans button:focus-visible { outline: 3px solid #4a7dff; outline-offset: 4px; z-index: 1; }
 
 /* the same box holding pastels: a stick in a paper sleeve in each groove */
-[data-medium="pastels"] .pans button, [data-medium="pastels"] .pans button.white, [data-medium="pastels"] .pans button.foil { background: rgba(58,32,10,.34); }
+[data-medium="pastels"] .pans button, [data-medium="pastels"] .pans button.foil { background: rgba(58,32,10,.34); }
 [data-medium="pastels"] .pans button::before {
   content: ""; position: absolute; inset: 7% 19%; border-radius: 38% 38% 4px 4px / 16% 16% 4px 4px;
   background: linear-gradient(90deg, rgba(0,0,0,.24), rgba(255,255,255,.12) 18%, rgba(255,255,255,.42) 32%, transparent 48%, rgba(0,0,0,.1) 76%, rgba(0,0,0,.36)),
     linear-gradient(180deg, var(--c) 40%, rgba(40,24,8,.45) 40% 42%, #f6efe1 42% 52%, var(--c) 52% 60%, #f6efe1 60%);
   box-shadow: 2px 3px 5px rgba(30,15,2,.5); transition: transform .15s;
 }
-[data-medium="pastels"] .pans button.white::before { inset: 4% 19%; border-radius: 38% 38% 4px 4px / 8% 8% 4px 4px; }
 [data-medium="pastels"] .pans button:hover::before, [data-medium="pastels"] .pans button[aria-pressed="true"]::before { transform: translateY(-4%); }
 
 [data-medium="pastels"] .pans button.foil::before { background: linear-gradient(115deg, rgba(255,255,255,0) 12%, rgba(255,255,255,.8) 34%, rgba(40,20,0,.25) 60%, rgba(255,255,255,.35) 85%), linear-gradient(180deg, var(--c) 58%, #f6efe1 58%); }
@@ -257,7 +256,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 
 /* ---------- phones ---------- */
 @media (max-width: 760px) {
-  :root { --edge: 8px; --tin: min(420px, 100vw - 16px); --tin-h: 168px; }
+  :root { --edge: 8px; --tin: min(460px, 100vw - 16px); --tin-h: 168px; }
   .toolbar { flex-wrap: wrap; gap: 6px; }
   .medium { max-width: calc(100vw - 16px); }
   .medium [data-set] svg { display: none; }
