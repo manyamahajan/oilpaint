@@ -29,6 +29,7 @@ pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 | `O` | Linseed oil: smooths out brush marks without mixing the colours |
 | `P` | Switch between oil paints and oil pastels |
 | `T` `S` | Pastel tip, pastel side |
+| `N` | Finger: pushes thick wet paint around |
 | `I` | Eyedropper |
 | `D` | Dark mode on / off (the picture saves on the surface colour you see) |
 | `M` | Show or hide the mixing palette |
@@ -50,3 +51,5 @@ pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 - **Sounds** (`Q`): made in the browser from noise and tones, with no audio files. `volume` sets the loudness.
 
 **Minimise** (`H`): folds the paint box and the tools into two small tabs. Tap a tab to bring one back.
+
+**Finger** (`N`): drags wet paint or pastel, marbles colours and leaves a groove with raised sides. It adds no paint, and dried paint stays put. `finger` in `SETTINGS` sets how far it drags.

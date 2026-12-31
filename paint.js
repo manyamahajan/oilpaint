@@ -17,6 +17,7 @@ const SETTINGS = {
   blender: 1,          // how strongly the blender brush mixes: 0.3 = gentle, 1 = strong (up to 1.3)
   knifeBody: 1.35,       // how thick the palette knife lays paint on (1 = like a brush)
   shadow: 0.42,        // strength of the shadow that thick paint casts on the white
+  finger: 0.9,          // how far a fingertip drags wet paint: 0.5 = a short smear, 1 = a long one
   oil: 0.6,              // how quickly linseed oil smooths out brush marks: 0.3 = gentle, 1 = at once
   pastelBody: 1,         // how much pastel goes down in one pass: 0.5 = light and grainy, 2 = heavy and solid
   pastelGrain: 0.2,      // 0 = creamy smooth, 0.2 = a little tooth, 1 = rough and sandy
@@ -58,7 +59,8 @@ const TOOLS = {
   stick:   { kind: 7, scale: 0.6, only: 'pastels' },   // the tip of an oil pastel
   side:    { kind: 8, scale: 1.9, only: 'pastels' },   // the same stick laid on its side
   scratch: { kind: 9, scale: 0.22, only: 'pastels' },  // a point that scratches through to the colour below
-  tape:    { kind: 10, scale: 1.3 }    // masking tape
+  tape:    { kind: 10, scale: 1.3 },   // masking tape
+  finger:  { kind: 11, scale: 1.15 }   // a fingertip: pushes thick wet paint about
 };
 
 /* ---------- small helpers ---------- */
@@ -601,7 +603,7 @@ const lays = tool => TOOLS[tool].kind < 3 || isWax(TOOLS[tool].kind);      // pu
 let medium = 'oils';     // or 'pastels'
 const paints = () => !!brush.paint && (lays(brush.tool) || (brush.tool === 'knife' && brush.loaded));
 const holding = () => !!brush.paint || !lays(brush.tool);
-const canWork = () => paints() || brush.tool === 'knife' || brush.tool === 'blender' || brush.tool === 'oil' || brush.tool === 'scratch' || brush.tool === 'tape';
+const canWork = () => paints() || brush.tool === 'knife' || brush.tool === 'blender' || brush.tool === 'oil' || brush.tool === 'scratch' || brush.tool === 'tape' || brush.tool === 'finger';
 function phoneFactor() { return Math.min(innerWidth, innerHeight) < 600 ? SETTINGS.phoneScale : 1; }
 function brushWidth() { return brush.size * phoneFactor() * TOOLS[brush.tool].scale; }
 const ENDLESS = SETTINGS.paintLasts === Infinity;
@@ -668,6 +670,7 @@ function newStroke(x, y, press) {      // x and y are in surface pixels from her
   if (s.blends) s.gap = Math.max(S, s.half * 0.17);      // a soft brush needs fewer presses
   if (kind === 6) s.gap = Math.max(S, s.half * 0.28);
   if (kind === 9) s.gap = Math.max(0.6 * S, s.half * 0.35);
+  if (kind === 11) s.gap = Math.max(S, s.half * 0.16);
   if (isWax(kind)) s.gap = Math.max(S, waxDepth(s) * (kind === 7 ? 0.2 : 0.5));
   if (kind === 2) s.gap = SETTINGS.spacing * S * Math.max(0.8, width / 60);
   if (kind === 3) s.gap = SETTINGS.spacing * S * Math.max(0.9, width / 42);
@@ -703,6 +706,7 @@ function dab(s, x, y) {
   if (s.kind === 6) { oilDab(s, x, y); return; }
   if (isWax(s.kind)) { waxDab(s, x, y); return; }
   if (s.kind === 9) { scratchDab(s, x, y); return; }
+  if (s.kind === 11) { fingerDab(s, x, y); return; }
   bristles(s);
   const { w: W, h: H, z, a, p, m: matt, stamp } = layer, { rag, hair: hairs, col, base, kind, tine } = s;
   const round = kind === 1, fan = kind === 2, knife = kind === 3;
@@ -1127,6 +1131,110 @@ function blendDab(s, x, y) {
   }
 }
 
+/* Finger painting. A fingertip does three things to wet paint. It drags the paint along with it,
+   some streaks further than others, so colours marble. It ploughs a groove, marked with the fine
+   lines of a fingerprint. And what it digs out is squeezed up along the sides and in front. */
+let lifted = new Float32Array(0);
+function fingerDab(s, x, y) {
+  const { w: W, h: H, z, a, p, m: matt, f } = layer, wax = medium === 'pastels', R = Math.max(2 * S, s.half * s.press), out = R * 1.42;
+  const x0 = Math.max(0, Math.floor(x - out)), x1 = Math.min(W - 1, Math.ceil(x + out));
+  const y0 = Math.max(0, Math.floor(y - out)), y1 = Math.min(H - 1, Math.ceil(y + out));
+  if (x0 > x1 || y0 > y1) return;
+  const moving = s.begun, mx = moving ? s.x1 : 0, my = moving ? s.y1 : 0, far = Math.hypot(mx, my);
+  const c = far > 0 ? mx / far : 1, n = far > 0 ? my / far : 0;
+  const w = x1 - x0 + 1, h = y1 - y0 + 1, B = 8, len = w * h * B;
+  if (lifted.length < len) lifted = new Float32Array(len);
+  const L = lifted;
+  let wet = false;
+  for (let py = y0, o = 0; py <= y1; py++) for (let px = x0; px <= x1; px++, o += B) {
+    const i = py * W + px, q = i * 3;
+    L[o] = a[i]; L[o + 1] = z[i]; L[o + 2] = p[q]; L[o + 3] = p[q + 1]; L[o + 4] = p[q + 2]; L[o + 5] = matt[i]; L[o + 6] = f[i * 2]; L[o + 7] = f[i * 2 + 1];
+    if (a[i] > 0.02) wet = true;
+  }
+  if (!wet) return;                                // nothing here to push
+  s.wetted = true; s.mud ??= [128, 128, 128]; s.load ??= 0;
+  remember(x0, y0, x1, y1);
+  markDirty(x0, y0, x1, y1);
+  const grip = clamp(SETTINGS.finger, 0, 1.05) * (wax ? 0.8 : 1), dig = (moving ? 1 - Math.exp(-far / R / 0.3) : 0.75) * (wax ? 0.6 : 1);
+  const lines = Math.max(5, R / S / 2.4), G = 1 - PIG;
+  const near = Math.max(1, Math.round(1.5 * S)), settle = 0.3 * Math.min(1, far / R / 0.16);
+  let dug = 0, dr = 0, dg = 0, db = 0, dw = 0, room = 0;
+  for (let py = y0; py <= y1; py++) for (let px = x0; px <= x1; px++) {
+    const dx = px - x, dy = py - y, d = Math.sqrt(dx * dx + dy * dy) / R;
+    if (d >= 1.4) continue;
+    const i = py * W + px, q = i * 3, v = (dy * c - dx * n) / R, u = (dx * c + dy * n) / R;
+    if (d < 1.06) {
+      // drag: this pixel takes the paint from a little way back
+      if (far > 0) {
+        const pull = grip * (1 - smooth(0.5, 1.06, d)) * (0.8 + 0.25 * noise(v * 5 + 40, s.seed + s.len / R / 5));
+        const bx = clamp(px - mx * pull - x0, 0, w - 1.001), by = clamp(py - my * pull - y0, 0, h - 1.001), ix = bx | 0, iy = by | 0, ex = bx - ix, ey = by - iy;
+        const o0 = (iy * w + ix) * B, o1 = o0 + B, o2 = o0 + w * B, o3 = o2 + B;
+        const w0 = (1 - ex) * (1 - ey), w1 = ex * (1 - ey), w2 = (1 - ex) * ey, w3 = ex * ey;
+        const c0 = L[o0] * w0, c1 = L[o1] * w1, c2 = L[o2] * w2, c3 = L[o3] * w3, all = c0 + c1 + c2 + c3;
+        z[i] = L[o0 + 1] * w0 + L[o1 + 1] * w1 + L[o2 + 1] * w2 + L[o3 + 1] * w3;
+        // wet paint has an edge: where it thins out on the canvas it breaks into streaks, it does not fade like a mist
+        const edge = all > 0.004 && all < 0.996 ? 0.42 + 0.3 * (noise(v * 9 + 17, s.seed + 30) - 0.5) : 0;
+        a[i] = all > 0.996 ? 1 : edge ? clamp(all + (all - edge) * 0.16, 0, 1) : all;
+        if (all > 0.004) {
+          const mean = k => (L[o0 + k] * c0 + L[o1 + k] * c1 + L[o2 + k] * c2 + L[o3 + k] * c3) / all;
+          const r0 = mean(2), g0 = mean(3), b0 = mean(4);
+          const wide = Math.abs(L[o0 + 2] - L[o3 + 2]) + Math.abs(L[o0 + 3] - L[o3 + 3]) + Math.abs(L[o0 + 4] - L[o3 + 4]) + Math.abs(L[o1 + 2] - L[o2 + 2]) + Math.abs(L[o1 + 3] - L[o2 + 3]) + Math.abs(L[o1 + 4] - L[o2 + 4]);
+          if (wide > 24) {                         // two colours meet: they mix as pigment does
+            const ln = k => Math.exp((LN[L[o0 + k] << 4] * c0 + LN[L[o1 + k] << 4] * c1 + LN[L[o2 + k] << 4] * c2 + LN[L[o3 + k] << 4] * c3) / all);
+            const st = o => strength(L[o + 2], L[o + 3], L[o + 4]), s0 = st(o0), s1 = st(o1), s2 = st(o2), s3 = st(o3);
+            MIX[0] = G * r0 + PIG * ln(2); MIX[1] = G * g0 + PIG * ln(3); MIX[2] = G * b0 + PIG * ln(4);
+            const lost = (s0 * c0 + s1 * c1 + s2 * c2 + s3 * c3) / all - strength(r0, g0, b0);
+            if (lost > 0.5) keepColourful(lost, Math.max(s0, s1, s2, s3));
+            p[q] = MIX[0]; p[q + 1] = MIX[1]; p[q + 2] = MIX[2];
+          } else { p[q] = r0; p[q + 1] = g0; p[q + 2] = b0; }
+          matt[i] = mean(5);
+          if (foiled) { f[i * 2] = mean(6); f[i * 2 + 1] = mean(7); }
+        }
+      }
+      // plough: down to a thin film with the lines of a fingerprint in it
+      if (d < 0.9 && a[i] > 0.01) {
+        const line = 0.5 + 0.5 * Math.sin(v * lines * 3.14 + 1.6 * noise(u * 0.7 + s.len / R / 3, v * 2 + s.seed));
+        const film = a[i] * (0.11 + 0.10 * line), over = z[i] - film;
+        if (over > 0) {
+          const cut = over * dig * (1 - smooth(0.5, 0.9, d));
+          z[i] -= cut; dug += cut; dr += p[q] * cut; dg += p[q + 1] * cut; db += p[q + 2] * cut;
+        }
+      }
+    }
+    if (d > 0.75 && far > 0 && a[i] > 0.9 && px > x0 + near && px < x1 - near && py > y0 + near && py < y1 - near) {     // soft paint settles: no ripples left behind
+      const o = ((py - y0) * w + px - x0) * B + 1, k = near * B, all = (L[o - k] + L[o + k] + L[o - k * w] + L[o + k * w]) / 4;
+      z[i] += (all - z[i]) * settle * smooth(0.75, 0.95, d) * (1 - smooth(1.1, 1.4, d));
+    }
+    if (d > 0.76) room += bank(d, u) * Math.max(0, 1 - z[i] / 3.4) * (moving && a[i] < 0.3 ? 0 : 1);
+  }
+  if (dug > 0) {
+    const t = clamp(dug / (s.load + dug) + 0.08, 0, 1), rgb = [dr / dug, dg / dug, db / dug];
+    for (let k = 0; k < 3; k++) s.mud[k] = blend(Math.max(3, s.mud[k]), Math.max(3, rgb[k]), t);
+    s.load += dug;
+  }
+  if (room <= 0 || s.load <= 0) return;
+  // squeeze what was dug out up around the fingertip
+  const give = s.load * (moving ? 1 - Math.exp(-far / R / 0.55) : 0.9);
+  let put = 0;
+  for (let py = y0; py <= y1; py++) for (let px = x0; px <= x1; px++) {
+    const dx = px - x, dy = py - y, d = Math.sqrt(dx * dx + dy * dy) / R;
+    if (d <= 0.76 || d >= 1.4) continue;
+    const i = py * W + px, q = i * 3, had = a[i], add = Math.min(0.12, give * bank(d, (dx * c + dy * n) / R) * Math.max(0, 1 - z[i] / 3.4) * (moving && had < 0.3 ? 0 : 1) / room);
+    if (add < 0.0005) continue;
+    const cover = Math.max(had, clamp((z[i] + add) * 14 - 0.5, 0, 1)), t = had < 0.02 ? 1 : Math.min(0.5, add / (z[i] + add + 0.05));
+    if (cover < 0.02) continue;                    // too thin to cover the canvas: it stays on the finger
+    if (t === 1) { p[q] = s.mud[0]; p[q + 1] = s.mud[1]; p[q + 2] = s.mud[2]; matt[i] = wax ? 255 : 0; }
+    else if (t > 0.004) { mix3(Math.max(3, p[q]), Math.max(3, p[q + 1]), Math.max(3, p[q + 2]), s.mud[0], s.mud[1], s.mud[2], t); p[q] = MIX[0]; p[q + 1] = MIX[1]; p[q + 2] = MIX[2]; }
+    a[i] = cover; z[i] += add; put += add;
+  }
+  s.load = Math.max(0, s.load - put);
+}
+// Where the squeezed-out paint goes: a rounded lip at the sides and in front, nothing behind.
+function bank(d, u) {
+  const t = (d - 1.02) / 0.2;
+  return Math.exp(-t * t) * smooth(-0.75, 0.05, u / d);
+}
+
 /* =====================================================================
    STROKES: a smooth curve through the pointer positions.
    Pointer events only queue points; the work happens once per frame.
@@ -1199,7 +1307,7 @@ function catchUp() {                   // pointer has paused: bring the paint ri
 const clean9 = s => s.clean.every(v => v);          // the blender never touched wet paint
 function endStroke() {
   const s = stroke;
-  if (!s.begun && s.kind === 9) { s.dir = 0; dab(s, s.raw.x, s.raw.y); }
+  if (!s.begun && (s.kind === 9 || s.kind === 11)) { s.dir = 0; dab(s, s.raw.x, s.raw.y); }
   else if (!s.begun && isWax(s.kind)) {        // a click with a pastel: one firm press
     s.dir = s.kind === 8 ? sideDir : 0;
     s.moved = 1.2 * waxDepth(s) / s.gap;
@@ -1217,6 +1325,7 @@ function endStroke() {
     brush.left = Math.max(0, brush.left - 63);
   } else {
     if (s.kind === 9 && !s.wetted && s.onDry) say('That layer is dry. Only fresh pastel scratches off');
+    if (s.kind === 11 && !s.wetted && surf === painting && layer.dry && colourAt(s.mx, s.my, s.half * 0.5)) say('That paint is dry. Only wet paint can be pushed');
     if (s.blends && surf === painting && clean9(s) && layer.dry && colourAt(s.mx, s.my, s.half * 0.5)) say('That paint is dry. Only wet paint blends');
     catchUp();
     if (s.kind === 1 || s.kind === 2) flick(s);
@@ -1227,6 +1336,7 @@ function endStroke() {
     }
   }
   if (s.scrapes) loadScraped(s);
+  else if (s.kind === 11) { if (s.wetted) { brush.smear = s.mud.map(Math.round); refresh(); } }
   else if (surf === palette && s.kind !== 6 && brush.scraped === null) takeMix(s);
   if (brush.scraped !== null && brush.scraped <= 0) { brush.scraped = brush.streaks = null; brush.loaded = false; refresh(); }
   stroke = null;
@@ -1477,7 +1587,7 @@ let dipAt = -1e9;
 function drawBrush() {
   if (!holding() || brush.tool === 'picker' || brush.tool === 'tape') return;
   brushArt.style.transform = '';
-  if (lays(brush.tool) && medium === 'pastels' || brush.tool === 'blender' && medium === 'pastels' || brush.tool === 'scratch') { drawPastelCursor(); return; }
+  if (lays(brush.tool) && medium === 'pastels' || brush.tool === 'blender' && medium === 'pastels' || brush.tool === 'scratch' || brush.tool === 'finger') { drawPastelCursor(); return; }
   if (!brushImage.naturalWidth) return;
   const iw = brushImage.naturalWidth, ih = brushImage.naturalHeight, f = brush.size * phoneFactor() / 34;
   const w = Math.max(150, 300 * (f < 1 ? Math.sqrt(f) : Math.pow(f, 0.4))), h = w * ih / iw, tool = brush.tool;
@@ -1487,7 +1597,7 @@ function drawBrush() {
 }
 const OIL = [214, 158, 52];
 // The colour on the tool in your hand, or null when it is clean.
-function onBrush() { return brush.tool === 'oil' ? OIL : brush.paint && (paints() || brush.picked) ? brush.paint.rgb : null; }
+function onBrush() { return brush.tool === 'oil' ? OIL : brush.tool === 'finger' ? brush.smear || null : brush.paint && (paints() || brush.picked) ? brush.paint.rgb : null; }
 function drawTool(c, tool, rgb) {
   if (tool === 'knife') { drawKnife(c, brushImage.naturalWidth * TIP[0], brushImage.naturalHeight * TIP[1], rgb); return; }
   if (tool === 'fan' || tool === 'blender') { drawTuft(c, tool === 'fan', rgb); return; }
@@ -1557,11 +1667,51 @@ function drawStylus(c, wide, long) {
   c.beginPath(); c.moveTo(neck - wide * 0.7, -h * 0.68); c.lineTo(neck + wide * 0.4, -h * 0.5); c.lineTo(0, -0.6); c.lineTo(0, 0.6); c.lineTo(neck + wide * 0.4, h * 0.5); c.lineTo(neck - wide * 0.7, h * 0.68); c.closePath(); c.fill();
   c.shadowColor = 'transparent';
 }
+// A jointed wooden finger, like an artist's mannequin, with whatever paint is on its tip.
+function drawFinger(c, wide, long, rgb) {
+  const h = wide / 2, wood = [[0, '#8a5f30'], [.14, '#c8965a'], [.3, '#f6e0b8'], [.55, '#dcb077'], [.8, '#b98348'], [1, '#6f4a22']];
+  // one piece of wood, waisted at the joints and full in the middle
+  const part = (from, to, k0, k, k1, tip) => {
+    const l = to - from;
+    c.beginPath(); c.moveTo(from + h * 0.12, -h * k0);
+    c.bezierCurveTo(from + l * 0.3, -h * k, from + l * 0.6, -h * k, tip ? to - h * 0.95 : to - h * 0.12, -h * k1);
+    if (tip) c.bezierCurveTo(to + h * 0.3, -h * k1 * 0.92, to + h * 0.3, h * k1 * 0.92, to - h * 0.95, h * k1);
+    else c.quadraticCurveTo(to + h * 0.12, 0, to - h * 0.12, h * k1);
+    c.bezierCurveTo(from + l * 0.6, h * k, from + l * 0.3, h * k, from + h * 0.12, h * k0);
+    c.quadraticCurveTo(from - h * 0.12, 0, from + h * 0.12, -h * k0); c.closePath();
+  };
+  c.shadowColor = 'rgba(40,32,24,.36)'; c.shadowBlur = wide * 0.35 + 4; c.shadowOffsetX = wide * 0.16 + 2; c.shadowOffsetY = wide * 0.3 + 4;
+  const a = h * 0.55, j1 = -wide * 1.4, j2 = -wide * 3;
+  for (const j of [j2, j1]) {                      // the ball in each joint
+    const g = c.createRadialGradient(j - h * 0.2, -h * 0.3, h * 0.05, j, 0, h * 0.8);
+    g.addColorStop(0, '#f1d3a2'); g.addColorStop(0.5, '#bd8a4e'); g.addColorStop(1, '#6a4520');
+    c.fillStyle = g; c.beginPath(); c.arc(j, 0, h * 0.8, 0, 7); c.fill();
+  }
+  round3(c, wide * 1.1, wood);
+  part(-long, j2 - h * 0.3, 1.02, 1.06, 0.88); c.fill();
+  part(j2 + h * 0.3, j1 - h * 0.3, 0.88, 1.02, 0.84); c.fill();
+  part(j1 + h * 0.3, a, 0.84, 1, 0.8, true); c.fill();
+  c.shadowColor = 'transparent';
+  c.save(); part(j1 + h * 0.3, a, 0.84, 1, 0.8, true); c.clip();
+  if (rgb) {                                       // paint on the fingertip, with a ragged edge
+    c.fillStyle = tone(rgb, -0.12); c.beginPath(); c.moveTo(a + h, -h * 1.2); c.lineTo(-h * 0.7, -h * 1.2);
+    for (let k = 0; k <= 8; k++) c.lineTo(-h * (0.55 + 0.6 * hash(k + 5)), -h + k * h / 4);
+    c.lineTo(-h * 0.7, h * 1.2); c.lineTo(a + h, h * 1.2); c.closePath(); c.fill();
+    c.fillStyle = tone(rgb, 0.45); c.globalAlpha = 0.7; c.beginPath(); c.ellipse(-h * 0.1, -h * 0.36, h * 0.4, h * 0.13, 0.12, 0, 7); c.fill(); c.globalAlpha = 1;
+  } else { c.fillStyle = 'rgba(255,248,230,.5)'; c.beginPath(); c.ellipse(-h * 0.2, -h * 0.36, h * 0.6, h * 0.12, 0.08, 0, 7); c.fill(); }
+  c.restore();
+}
 function drawPastelCursor() {
   const c = brushArt.getContext('2d'), wide = brushWidth(), side = brush.tool === 'side', stump = brush.tool === 'blender';
   if (brush.tool === 'scratch') {
     brushArt.width = brushArt.height = 640; brushArt.style.cssText = 'width:320px;height:320px;left:-160px;top:-160px';
     c.scale(2, 2); c.translate(160, 160); c.rotate(-0.62); drawStylus(c, 11, 145); return;
+  }
+  if (brush.tool === 'finger') {
+    const body = clamp(wide, 13, 62), long = body * 4.6, half = Math.ceil(long + body + 20), k = 2;
+    brushArt.width = brushArt.height = half * 2 * k;
+    brushArt.style.cssText = `width:${half * 2}px;height:${half * 2}px;left:${-half}px;top:${-half}px`;
+    c.scale(k, k); c.translate(half, half); c.rotate(-0.62); drawFinger(c, body, long, onBrush()); return;
   }
   const body = stump ? clamp(wide * 0.6, 12, 34) : Math.max(7, wide), long = side ? wide : clamp(body * 6, 110, 260);
   const half = Math.ceil(side ? wide / 2 + 20 : long + body + 20), k = half > 200 ? 1.5 : 2;
@@ -1631,11 +1781,11 @@ function drawKnife(c, x, y, rgb) {
 }
 
 /* ---------- the shelf: every tool standing up, in the last colour it held ---------- */
-const lastColour = { flat: [196, 38, 43], round: [28, 63, 174], fan: [134, 168, 58], knife: null, blender: null, stick: [196, 38, 43], side: [63, 154, 214] }, drawn = {};
+const lastColour = { flat: [196, 38, 43], round: [28, 63, 174], fan: [134, 168, 58], knife: null, blender: null, finger: null, stick: [196, 38, 43], side: [63, 154, 214] }, drawn = {};
 function drawShelf() {
   if (!brushImage.naturalWidth) return;             // it draws everything again when the picture arrives
   const t = brush.tool;
-  if (t in lastColour) { const rgb = onBrush(); if (rgb || t === 'knife' || t === 'blender') lastColour[t] = rgb; }
+  if (t in lastColour) { const rgb = onBrush(); if (rgb || t === 'knife' || t === 'blender' || t === 'finger') lastColour[t] = rgb; }
   for (const art of document.querySelectorAll('.art canvas')) {
     const tool = art.dataset.art, key = String(lastColour[tool]);
     if (drawn[tool] === key) continue;
@@ -1645,6 +1795,7 @@ function drawShelf() {
     c.scale(2, 2);
     if (tool === 'picker') { standDropper(c); continue; }
     if (tool === 'oil') { standBottle(c); continue; }
+    if (tool === 'finger') { c.translate(55, 62); c.rotate(-Math.PI / 2); drawFinger(c, 29, 260, lastColour.finger); continue; }
     if (tool === 'scratch') { c.translate(55, 36); c.rotate(-Math.PI / 2); drawStylus(c, 19, 290); continue; }
     if (tool === 'stick' || tool === 'side' || tool === 'stump') {
       c.translate(55, tool === 'side' ? 40 : 30); c.rotate(-Math.PI / 2);
@@ -1767,7 +1918,7 @@ const RUBS = {
   blender: [[620, 0.5, 0.46], [1500, 0.7, 0]], oil: [[420, 0.7, 0.34], [900, 0.8, 0]],
   knife: [[2900, 2.2, 0.15], [4200, 1.6, 0.22]], spread: [[520, 0.8, 0.5], [1700, 1, 0.05]],
   stick: [[1500, 0.7, 0.07], [2700, 0.7, 0.62]], side: [[900, 0.6, 0.14], [1900, 0.6, 0.66]], stump: [[560, 0.6, 0.44], [1300, 0.7, 0.10]],
-  scratch: [[4200, 1.5, 0.07], [5200, 1.2, 0.34]], tape: [[1500, 1, 0.05], [1700, 0.9, 0.55]]
+  scratch: [[4200, 1.5, 0.07], [5200, 1.2, 0.34]], finger: [[360, 0.7, 0.62], [1100, 1.4, 0.05]], tape: [[1500, 1, 0.05], [1700, 0.9, 0.55]]
 };
 function rub(now) {                              // once a frame: louder and brighter the faster the hand moves
   const { ac, voice } = sound, dt = Math.max(4, now - sound.at);
@@ -1878,6 +2029,7 @@ function setTool(tool) {
   if (tool === 'knife' || brush.scraped !== null) { brush.loaded = false; brush.scraped = null; }      // picked up clean, and wiped clean by a second press
   if (TOOLS[tool].only && TOOLS[tool].only !== medium) setMedium(TOOLS[tool].only);
   if (lays(tool)) lastTool = tool;
+  if (tool === 'finger') brush.smear = null;       // wiped clean by a second press
   brush.tool = tool;
   refresh();
 }
@@ -1963,6 +2115,7 @@ function updateStatus(now) {
   else if (brush.tool === 'scratch') text = 'Scratching back a layer';
   else if (brush.tool === 'tape') text = 'Drag to lay tape';
   else if (brush.tool === 'oil') text = 'Smoothing with linseed oil';
+  else if (brush.tool === 'finger') text = wax ? 'Pushing pastel with a finger' : 'Pushing wet paint with a finger';
   else if (brush.tool === 'picker') text = 'Tap a colour to pick it up';
   else if (brush.tool === 'knife') text = brush.loaded ? 'Spreading ' + brush.paint.name : wax ? 'Scraping off pastel' : 'Scraping off wet paint';
   else if (brush.paint && wax) text = 'Drawing with ' + brush.paint.name;
@@ -2088,7 +2241,7 @@ addEventListener('wheel', e => {
 addEventListener('keyup', e => { if (e.key === ' ') spaceHeld = false; });
 addEventListener('blur', () => { spaceHeld = false; });
 
-const KEYS = { x: 'scratch', t: 'stick', s: 'side', f: 'flat', r: 'round', g: 'fan', k: 'knife', o: 'oil', i: 'picker' };
+const KEYS = { x: 'scratch', t: 'stick', s: 'side', f: 'flat', r: 'round', g: 'fan', k: 'knife', o: 'oil', i: 'picker', n: 'finger' };
 addEventListener('keydown', e => {
   const cmd = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (e.key === 'Escape') { openPapers(false); putDown(); }

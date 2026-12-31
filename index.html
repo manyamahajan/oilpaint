@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 21c5-9 14-13 24-12-2 9-12 15-24 12z' fill='%231c3fae'/%3E%3C/svg%3E">
 <script>try { if (localStorage.getItem('paint-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (_) {}</script>
-<link rel="stylesheet" href="style.css?v=ca40c5fa">
+<link rel="stylesheet" href="style.css?v=24f1d97b">
 </head>
 <body>
 <canvas id="surface" role="img" aria-label="Painting surface. Pick a paint, then drag to paint."></canvas>
@@ -65,6 +65,7 @@
   <button type="button" data-only="oils" data-tool="round" aria-label="Round brush: lines and details" title="Round brush: lines and details (R)" aria-pressed="false"><i class="art"><canvas data-art="round"></canvas></i><span>Round</span></button>
   <button type="button" data-only="oils" data-tool="fan" aria-label="Fan brush: grass, hair and clouds" title="Fan brush: grass, hair and clouds (G)" aria-pressed="false"><i class="art"><canvas data-art="fan"></canvas></i><span>Fan</span></button>
   <button type="button" data-only="pastels" data-tool="blender" aria-label="Smudger: a paper stump that blends pastel" title="Smudger: a paper stump that blends pastel (B)" aria-pressed="false"><i class="art"><canvas data-art="stump"></canvas></i><span>Smudge</span></button>
+  <button type="button" data-tool="finger" aria-label="Finger: pushes thick wet paint around" title="Finger: pushes thick wet paint around (N)" aria-pressed="false"><i class="art"><canvas data-art="finger"></canvas></i><span>Finger</span></button>
   <button type="button" data-tool="knife" aria-label="Palette knife: scrapes paint off. Pick a colour to spread it. Press again to wipe the knife clean" title="Palette knife: scrapes paint off. Pick a colour to spread it. Press again to wipe the knife clean (K)" aria-pressed="false"><i class="art"><canvas data-art="knife"></canvas></i><span>Knife</span></button>
   <button type="button" data-only="oils" data-tool="blender" aria-label="Blender brush: mixes wet paint" title="Blender brush: mixes wet paint (B)" aria-pressed="false"><i class="art"><canvas data-art="blender"></canvas></i><span>Blender</span></button>
   <button type="button" data-only="oils" data-tool="oil" aria-label="Linseed oil: smooths out brush marks" title="Linseed oil: smooths out brush marks (O)" aria-pressed="false"><i class="art"><canvas data-art="oil"></canvas></i><span>Oil</span></button>
@@ -84,6 +85,6 @@
 <div id="ghost" class="strip" aria-hidden="true" hidden></div>
 
 <noscript>This painting app needs JavaScript.</noscript>
-<script src="paint.js?v=ca40c5fa"></script>
+<script src="paint.js?v=24f1d97b"></script>
 </body>
 </html>

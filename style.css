@@ -250,7 +250,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   .tools span { margin-bottom: 3px; height: 22px; line-height: 22px; font-size: 11px; letter-spacing: -.01em; padding: 0 3px; }
   .art canvas { width: 66px; height: 156px; left: 22px; transform: translateY(20px); }
   .tools button:hover .art canvas { transform: translateY(16px); }
-  .tools .art [data-art="picker"], .tools button:hover .art [data-art="picker"], .tools .art [data-art="oil"], .tools button:hover .art [data-art="oil"] { transform: translateY(-18px); }
+  .tools .art [data-art="picker"], .tools button:hover .art [data-art="picker"], .tools .art [data-art="finger"], .tools button:hover .art [data-art="finger"], .tools .art [data-art="oil"], .tools button:hover .art [data-art="oil"] { transform: translateY(-18px); }
   .tools .art [data-art="palette"], .tools button .art [data-art="palette"] { transform: translateY(-42px) !important; }
 }
 
