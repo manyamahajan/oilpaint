@@ -9,6 +9,8 @@ const SETTINGS = {
   phoneScale: 0.62,    // on phones the brush is this fraction of its size
   paintLasts: Infinity, // how far one dip goes, in px of stroke. Infinity never runs out; try 9000 for a brush that dries
   thickness: 1,        // how thick the paint sits: 0.5 = thin, 1 = acrylic, 2 = impasto
+  brushMarks: 0.35,    // how much the bristles show in the paint: 0 = smooth as butter, 1 = strongly combed
+  softEdges: 0.7,      // how much a stroke melts into wet paint it crosses: 0 = every stroke shows, 1 = they all run together
   shine: 0.8,          // strength of the glossy highlights: 0 = matt, 1 = very wet
   pigmentMix: 0.65,    // how colours mix: 0 = like light (blue + yellow = grey), 1 = like pigment (green)
   pickUp: 1,           // how fast the bristles pick up colour they pass through
@@ -656,7 +658,7 @@ function newStroke(x, y, press) {      // x and y are in surface pixels from her
     held: new Float32Array(N + 1), high: new Float32Array(N + 1), clean: new Uint8Array(N + 1).fill(1)
   };
   for (let i = 0; i <= N; i++) {
-    const t = (Math.random() - 0.5) * (kind === 3 || brush.paint && brush.paint.foil && brush.paint.foil[0] > 200 ? 0.02 : 0.12);
+    const t = kind === 0 && !(brush.paint && brush.paint.foil && brush.paint.foil[0] > 200) ? (noise(i / 11 + 60, row + 30) - 0.5) * 0.16 + (Math.random() - 0.5) * 0.03 : (Math.random() - 0.5) * (kind === 3 || brush.paint && brush.paint.foil && brush.paint.foil[0] > 200 ? 0.02 : 0.12);
     s.rag[i] = kind === 3 ? noise(i / 20, row + 90) * 1.1 - 0.55
       : noise(i / 9, row + 90) * 0.75 + noise(i / 2, row + 91) * 0.35 - 0.55;
     s.fine[i] = Math.random();
@@ -670,6 +672,7 @@ function newStroke(x, y, press) {      // x and y are in surface pixels from her
   if (s.blends) s.gap = Math.max(S, s.half * 0.17);      // a soft brush needs fewer presses
   if (kind === 6) s.gap = Math.max(S, s.half * 0.28);
   if (kind === 9) s.gap = Math.max(0.6 * S, s.half * 0.35);
+  if (kind === 0) s.gap = Math.max(0.8 * S, s.half * 0.075);
   if (kind === 11) s.gap = Math.max(S, s.half * 0.16);
   if (isWax(kind)) s.gap = Math.max(S, waxDepth(s) * (kind === 7 ? 0.2 : 0.5));
   if (kind === 2) s.gap = SETTINGS.spacing * S * Math.max(0.8, width / 60);
@@ -700,6 +703,114 @@ function bristles(s) {
   s.fat = 0.7 + 0.6 * noise(t / 38, s.seed + 70);
 }
 
+/* The flat brush, loaded with buttery oil paint. The body of the stroke is smooth, with a few broad swells and
+   only a hint of bristle. Paint squeezes out into a lip along the sides and in front, where it stays when the
+   brush lifts. The sides melt into wet paint, and the brush slowly takes up the colours it passes through. */
+const soft = new Float32Array(N + 1);
+// Wet paint meeting wet paint: ease one pixel's height and colour towards the paint d pixels around it.
+function fuse(i, px, py, d, level, melt) {
+  const { w: W, h: H, z, a, p } = layer;
+  let k = 0, h = 0, r = 0, g = 0, b = 0;
+  for (let t = 0; t < 4; t++) {
+    const x = px + (t === 0 ? d : t === 1 ? -d : 0), y = py + (t === 2 ? d : t === 3 ? -d : 0);
+    if (x < 0 || y < 0 || x >= W || y >= H) continue;
+    const o = y * W + x;
+    if (a[o] < 0.6) continue;
+    k++; h += z[o]; r += p[o * 3]; g += p[o * 3 + 1]; b += p[o * 3 + 2];
+  }
+  if (!k) return;
+  z[i] += (h / k - z[i]) * level;
+  const q = i * 3;
+  if (Math.abs(p[q] * k - r) + Math.abs(p[q + 1] * k - g) + Math.abs(p[q + 2] * k - b) < 6 * k) return;
+  mix3(Math.max(3, p[q]), Math.max(3, p[q + 1]), Math.max(3, p[q + 2]), Math.max(3, r / k), Math.max(3, g / k), Math.max(3, b / k), melt);
+  p[q] = MIX[0]; p[q + 1] = MIX[1]; p[q + 2] = MIX[2];
+}
+function butterDab(s, x, y) {
+  bristles(s);
+  const { w: W, h: H, z, a, p, m: matt, stamp } = layer, { col, base, hair: hairs } = s;
+  // Every stroke is held a little differently: tilted, blunter or rounder, and it widens as the brush is pressed in.
+  const one = hash(s.seed + 1), two = hash(s.seed + 300), into = Math.min(1, s.len / (s.half * (0.5 + one)));
+  const R = Math.max(1.2 * Math.sqrt(S), s.half * s.wide * s.press * (0.72 + 0.28 * Math.sqrt(into))), T = Math.max(1.6 * Math.sqrt(S), R * (0.38 + 0.16 * two)), tilt = (one - 0.5) * 1.5;
+  const c = Math.cos(s.dir), n = Math.sin(s.dir), t = s.len / S, way = (s.x1 || 0) * c + (s.y1 || 0) * n < 0 ? -1 : 1;
+  const load = paintLeft(), grainy = load <= 0.75, fade = clamp(load * 6, 0, 1), marks = SETTINGS.brushMarks, px1 = R / S;
+  for (let i = 0; i <= N; i++) {
+    const at = (i / N - 0.5) * px1;                // a swell is a few pixels wide, however big the brush
+    soft[i] = 0.62 * (noise(at / 4.6 + 31, s.seed + t / 46) - 0.5) + 0.34 * (noise(at / 1.9 + 90, s.seed + 80 + t / 30) - 0.5) + (hairs[i] - 0.5) * 1.1 * marks;
+  }
+  const lipL = 0.12 + 0.95 * noise(t / 26, s.seed + 25) ** 2, lipR = 0.12 + 0.95 * noise(t / 26, s.seed + 35) ** 2, lipF = (0.5 + 0.4 * noise(t / 9, s.seed + 45)) * (s.end ? 1 : 0.18);     // the lip in front only stays where the brush lifts
+  const wideLip = clamp(1.7 * S / R, 0.05, 0.22), torn = Math.min(0.24, 2.1 * S / R), melt = Math.min(0.05 + 0.7 * clamp(SETTINGS.softEdges, 0, 1), 0.06 + 11 * SETTINGS.softEdges * S / R), young = clamp(1 - s.len / T, 0, 1), body = SETTINGS.thickness * (0.55 + 0.45 * load);
+  const over = layer.over || (layer.over = new Uint8Array(W * H));       // how wet each pixel was before this stroke reached it
+  const run = clamp(SETTINGS.softEdges, 0, 1), skirt = 1 + run * Math.min(0.3, 7 * S / R), near = Math.max(1, Math.round(1.2 * S)), wide = Math.max(2, Math.round(Math.min(3.2 * S, R * 0.2)));
+  const reach = Math.max(skirt, 1 + torn * 0.7), long = T * (1 + Math.abs(tilt)), ex = (Math.abs(n) * R + Math.abs(c) * long) * reach, ey = (Math.abs(c) * R + Math.abs(n) * long) * reach;
+  const x0 = Math.max(0, Math.floor(x - ex)), x1 = Math.min(W - 1, Math.ceil(x + ex)), y0 = Math.max(0, Math.floor(y - ey)), y1 = Math.min(H - 1, Math.ceil(y + ey));
+  if (x0 > x1 || y0 > y1) return;
+  remember(x0, y0, x1, y1);
+  markDirty(x0, y0, x1, y1);
+  SUMS.fill(0);
+  const press = 1 - Math.pow(0.5, clamp(s.moved, 0.15, 1.5));
+  for (let py = y0; py <= y1; py++) for (let px = x0; px <= x1; px++) {
+    const dx = px - x, dy = py - y, v = (dy * c - dx * n) / R, av = v < 0 ? -v : v, u = (dx * c + dy * n) * way / T + tilt * v * way, au = u < 0 ? -u : u;
+    if (av >= reach || au >= reach) continue;
+    let D = av * av * av + au * au * au;           // a flat brush with rounded corners
+    const inner = D < 0.12;                        // well inside: none of the edge work is needed
+    D = inner ? 0.49 : Math.cbrt(D);
+    let rough = 0;
+    if (!inner) {                                  // edges of thick paint are never quite even
+      D += rough = ((noise(px / S / 5 + s.seed, py / S / 5) - 0.5) * 1.5 + (noise(px / S / 1.6, py / S / 1.6 + s.seed) - 0.5) * 0.6) * torn;
+      if (D >= 1) {                                // just outside, wet paint is drawn softly into the stroke
+        const i = py * W + px;
+        if (D < skirt && a[i] > 0.6 && stamp[i] !== strokeNo) { const k = run * press * (skirt - D) / (skirt - 1); fuse(i, px, py, (px + py) & 1 ? near : wide, k * 0.5, k * 0.45); }
+        continue;
+      }
+    }
+    const f = clamp((v + 1) * 0.5 * N, 0, N - 0.001), j = f | 0, e = f - j, i = py * W + px, q = i * 3, had = a[i];
+    const side = Math.min(1, (1 - D) * R * 0.6), hair = hairs[j] * (1 - e) + hairs[j + 1] * e;
+    const grain = grainy ? noise(px / S / 1.7, py / S / 1.7) : 0.5;
+    const wet = clamp((load * 1.75 + hair * 1.5 + grain * 0.45 - 1.02) * 3, 0, 1) * fade * side;
+    const o = j * 3, m0 = col[o] * (1 - e) + col[o + 3] * e, m1 = col[o + 1] * (1 - e) + col[o + 4] * e, m2 = col[o + 2] * (1 - e) + col[o + 5] * e;
+    if (had > 0.05) {                              // what the bristles pass through
+      const k = (e < 0.5 ? j : j + 1) * 7, w = side * had;
+      SUMS[k] += p[q] * w; SUMS[k + 1] += p[q + 1] * w; SUMS[k + 2] += p[q + 2] * w; SUMS[k + 4] += w;
+    }
+    SUMS[(e < 0.5 ? j : j + 1) * 7 + 6] += side;
+    if (wet > 0) {
+      if (stamp[i] !== strokeNo) over[i] = had * 255;
+      const under = over[i] / 255 * run, bare = 1 - 0.92 * under;            // on wet paint there is no lip, and little texture of its own
+      const l = (1 - wideLip * 1.25 - av - rough) / wideLip, l2 = (1 - wideLip * 1.25 - D) / wideLip;       // along the sides, and in front
+      const lip = (l > 2.4 || l < -2.4 ? 0 : Math.exp(-l * l) * (v < 0 ? lipL : lipR)) + (u <= 0 || l2 > 2.4 ? 0 : Math.exp(-l2 * l2) * lipF * u * (1.1 - av * 0.6));
+      const swell = noise(px / S / 13 + 7, py / S / 13 + s.seed) - 0.5;
+      const h = body * Math.max(0.1, 0.36 + (soft[j] * (1 - e) + soft[j + 1] * e) * (1 - 0.35 * under) + swell * 0.4 + lip * 0.9 * bare) + Math.min(0.9, z[i]) * 0.26;
+      // the front of the brush shapes the paint; the back only trails over it, so the presses leave no ripples
+      z[i] += (h - z[i]) * wet * Math.max(young, had < 0.02 ? 1 : 0, press * smooth(-0.75, 0.35, u)) * (1 - under * (1 - smooth(0, 0.5, 1 - D)));
+      a[i] = Math.max(had, Math.min(had + (1 - had) * wet, side));
+      if (foiled) gild(i, s.foil, had < 0.02 ? 1 : wet);
+      if (matt[i]) matt[i] *= 1 - wet;
+      if (stamp[i] !== strokeNo && (wet > 0.3 || had < 0.02)) bury(i, had, m0, m1, m2);
+    } else z[i] *= 1 - 0.02 * side * had;
+    if (a[i] <= 0) continue;
+    if (had < 0.02) { p[q] = m0; p[q + 1] = m1; p[q + 2] = m2; continue; }
+    // full colour in the middle; towards the sides the two paints melt together
+    const wetIn = stamp[i] === strokeNo ? over[i] / 255 * run : had * run, m = melt * (0.45 + 1.1 * hair) * (1 + 0.9 * wetIn);
+    const mix = Math.max(wet * (0.035 + 0.4 * smooth(0, m, 1 - D)) * (1 - 0.35 * wetIn), had * side * 0.07 * (1 - 0.7 * wetIn));
+    mix3(Math.max(3, p[q]), Math.max(3, p[q + 1]), Math.max(3, p[q + 2]), Math.max(3, m0), Math.max(3, m1), Math.max(3, m2), mix);
+    p[q] = MIX[0]; p[q + 1] = MIX[1]; p[q + 2] = MIX[2];
+    if (!inner && wetIn > 0.05) { const k = wetIn * press * smooth(0.45, 0.8, D); if (k > 0.02) fuse(i, px, py, (px + py) & 1 ? near : wide, k * 0.55, k * 0.45); }
+  }
+  // The brush takes up colour once per press, by distance, so every size and speed feels the same.
+  const far = s.moved * s.gap / S, stirring = surf === palette, pull = (stirring ? 0.7 + 9 * (1 - brush.dose) : 1) * SETTINGS.pickUp, top = stirring ? 5 * brush.dose : 1;
+  const took = 1 - Math.exp(-far * pull / 52), fed = 1 - Math.exp(-far * load * top / 190);
+  for (let i = 0; i <= N; i++) {
+    const k = i * 7, o = i * 3, w = SUMS[k + 4];
+    if (w > 0) {
+      mix3(col[o], col[o + 1], col[o + 2], clamp(SUMS[k] / w, 3, 255), clamp(SUMS[k + 1] / w, 3, 255), clamp(SUMS[k + 2] / w, 3, 255), took * w / SUMS[k + 6]);
+      col[o] = MIX[0]; col[o + 1] = MIX[1]; col[o + 2] = MIX[2];
+    }
+    for (let q = o; q < o + 3; q++) col[q] = blend(col[q], base[q], fed);
+  }
+  const share = Math.min(0.3, far * 0.03);         // neighbouring bristles share paint, so colours do not run in threads
+  for (let i = 1; i < N; i++) for (let q = i * 3; q < i * 3 + 3; q++) col[q] += ((col[q - 3] + col[q + 3]) / 2 - col[q]) * share;
+}
+
 // Press the brush down once at x, y.
 function dab(s, x, y) {
   if (s.blends) { blendDab(s, x, y); return; }
@@ -707,6 +818,7 @@ function dab(s, x, y) {
   if (isWax(s.kind)) { waxDab(s, x, y); return; }
   if (s.kind === 9) { scratchDab(s, x, y); return; }
   if (s.kind === 11) { fingerDab(s, x, y); return; }
+  if (s.kind === 0) { butterDab(s, x, y); return; }
   bristles(s);
   const { w: W, h: H, z, a, p, m: matt, stamp } = layer, { rag, hair: hairs, col, base, kind, tine } = s;
   const round = kind === 1, fan = kind === 2, knife = kind === 3;
@@ -771,7 +883,7 @@ function dab(s, x, y) {
       } else if (knife) {
         if (s.scrapes) { scrape(s, py * W + px, av, foot, hair, j); continue; }
         hair = 0.55 + (hair - 0.5) * (waxy ? 0.6 : 0.18);                                // a blade leaves only faint grooves
-      } else if (round) hair = 0.35 + hair * 0.4 + (1 - v * v) * 0.18;    // a rounded bead of paint
+      } else if (round) hair = 0.12 + hair * 0.12 + Math.sqrt(1 - v * v) * 0.95;    // a smooth, rounded bead of paint
       const grain = grainy ? noise(px / S / 1.7, py / S / 1.7) : 0.5;     // dry-brush grain
       const i = py * W + px, had = a[i];
       // the last of the paint fades out to nothing
@@ -1259,7 +1371,7 @@ function beginStroke(e) {
 function walk(s, cx, cy, x, y) {
   const L = Math.hypot(cx - s.mx, cy - s.my) + Math.hypot(x - cx, y - cy);
   if (L < 1) return false;
-  const steps = Math.ceil(L / s.gap);
+  const steps = Math.ceil((s.kind === 0 ? Math.max(L, 2 * Math.hypot(cx - s.mx, cy - s.my), 2 * Math.hypot(x - cx, y - cy)) : L) / s.gap);     // buttery paint needs even presses
   let lx = s.mx, ly = s.my;
   for (let i = 1; i <= steps; i++) {
     const t = i / steps, r = 1 - t;
@@ -1314,11 +1426,13 @@ function endStroke() {
     dab(s, s.raw.x, s.raw.y);
   } else if (!s.begun) {               // a click: a small dab
     s.dir = s.kind === 2 ? -1.35 : 0.6;
+    if (s.kind === 0) s.end = 1;
     if (s.kind === 1) dab(s, s.raw.x, s.raw.y), dab(s, s.raw.x, s.raw.y), dab(s, s.raw.x, s.raw.y);
     else {
       const k = Math.min(1, s.half / (17 * S)) * S, c = Math.cos(s.dir), n = Math.sin(s.dir);
       for (let i = -9; i <= 9; i++) {
         if (s.kind === 2) s.lift = Math.abs(i) / 14;
+        if (s.kind === 0) { s.len = s.half + (i + 9) * k * 1.2; s.x1 = c; s.y1 = n; }
         dab(s, s.raw.x + i * k * c * 1.2, s.raw.y + i * k * n * 1.2);
       }
     }
@@ -1330,6 +1444,7 @@ function endStroke() {
     catchUp();
     if (s.kind === 1 || s.kind === 2) flick(s);
     else if (isWax(s.kind)) { s.end = 1; s.moved = 0.45 * waxDepth(s) / s.gap; dab(s, s.mx, s.my); }
+    else if (s.kind === 0) { s.end = 1; for (let k = 0; k < 5; k++) { s.moved = 1.2; dab(s, s.mx, s.my); } }      // the lip in front stays where the brush lifts
     else if (s.kind < 4 && !s.scrapes) {
       s.end = s.kind === 3 ? 0.65 : 0.35;    // a little ridge where the brush lifts off
       dab(s, s.mx, s.my); dab(s, s.mx, s.my);

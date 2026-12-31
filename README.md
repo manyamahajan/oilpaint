@@ -53,3 +53,5 @@ pigment mixing are all in `SETTINGS` at the top of `paint.js`.
 **Minimise** (`H`): folds the paint box and the tools into two small tabs. Tap a tab to bring one back.
 
 **Finger** (`N`): drags wet paint or pastel, marbles colours and leaves a groove with raised sides. It adds no paint, and dried paint stays put. `finger` in `SETTINGS` sets how far it drags.
+
+**The oil paint:** flat-brush strokes are smooth and buttery, with a raised lip at the sides and end, and their edges melt into wet paint. In `SETTINGS`, `brushMarks` sets how much the bristles show, `softEdges` how much strokes melt into the wet paint they cross and `thickness` how high the paint stands.
